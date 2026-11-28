@@ -73,6 +73,15 @@ function taxonomyTag(value) {
     .replace(/^-+|-+$/g, '');
 }
 
+function sarifHelpUri(docsUrl) {
+  if (docsUrl === null) return null;
+  try {
+    return new URL(docsUrl).href;
+  } catch {
+    return `${INFORMATION_URI}/blob/main/${docsUrl}`;
+  }
+}
+
 function sarifRule(rule) {
   const tags = new Set(['security', rule.category]);
   if (rule.cwe !== null) tags.add(`cwe-${rule.cwe.slice(4).toLowerCase()}`);
@@ -100,25 +109,35 @@ function sarifRule(rule) {
     descriptor.help = { text: `Remediation: ${rule.fix}` };
   }
 
-  if (rule.docsUrl !== null) descriptor.helpUri = rule.docsUrl;
+  if (rule.docsUrl !== null) descriptor.helpUri = sarifHelpUri(rule.docsUrl);
   if (rule.cwe !== null) descriptor.properties.cwe = rule.cwe;
   if ((rule.owasp ?? []).length > 0) descriptor.properties.owasp = [...rule.owasp];
 
   return descriptor;
 }
 
-function sarifResult(finding, ruleIndex) {
-  const location = {
+function sarifLocation(file, line, column, endLine, endColumn) {
+  return {
     physicalLocation: {
-      artifactLocation: { uri: artifactUri(finding.file ?? '.sentinelrc.json') },
+      artifactLocation: { uri: artifactUri(file ?? '.sentinelrc.json') },
       region: {
-        startLine: finding.line,
-        startColumn: finding.column,
-        ...(finding.endLine === undefined ? {} : { endLine: finding.endLine }),
-        ...(finding.endColumn === undefined ? {} : { endColumn: finding.endColumn }),
+        startLine: line,
+        startColumn: column,
+        ...(endLine === undefined ? {} : { endLine }),
+        ...(endColumn === undefined ? {} : { endColumn }),
       },
     },
   };
+}
+
+function sarifResult(finding, ruleIndex) {
+  const location = sarifLocation(finding.file, finding.line, finding.column, finding.endLine, finding.endColumn);
+  const relatedLocations = (finding.related ?? []).map((entry, index) => ({
+    id: index + 1,
+    ...sarifLocation(entry.file, entry.line, entry.column, entry.endLine, entry.endColumn),
+    message: { text: entry.message },
+    ...(entry.kind === undefined ? {} : { properties: { kind: entry.kind } }),
+  }));
 
   return {
     ruleId: finding.ruleId,
@@ -126,6 +145,7 @@ function sarifResult(finding, ruleIndex) {
     level: LEVEL_BY_SEVERITY[finding.severity] ?? 'warning',
     message: { text: finding.message },
     locations: [location],
+    ...(relatedLocations.length === 0 ? {} : { relatedLocations }),
     partialFingerprints: {
       'sentinelLintFindingHash/v1': fingerprintFor(finding),
     },

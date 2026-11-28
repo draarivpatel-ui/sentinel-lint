@@ -4,13 +4,13 @@
 
 A plugin-first, zero-dependency security policy linter for repositories, GitHub
 Actions workflows, MCP configurations, AI agent instruction files and container
-builds. It ships **28 security rules**, a stable rule API, three reporters
-(terminal, JSON and SARIF 2.1.0) and **646 tests** that run on the Node.js
-built in test runner without installing a single package.
+builds. It ships **31 security rules**, a stable rule API, three reporters
+(terminal, JSON and SARIF 2.1.0) and **755 tests** that run on the Node.js
+built in test runner after installing development-only test dependencies.
 
 ```
 $ node bin/sentinel-lint.mjs scan .
-sentinel-lint 0.3.0
+sentinel-lint 0.4.0
 scan root /home/dev/project
 
 .github/workflows/release.yml
@@ -100,7 +100,7 @@ jobs:
       - name: checkout
         uses: actions/checkout@v4
       - name: sentinel-lint
-        uses: draarivpatel-ui/sentinel-lint@v0.3.0
+        uses: draarivpatel-ui/sentinel-lint@v0.4.0
         with:
           path: .
           fail-on: high
@@ -128,7 +128,7 @@ jobs:
         uses: actions/checkout@v4
       - name: sentinel-lint
         id: sentinel
-        uses: draarivpatel-ui/sentinel-lint@v0.3.0
+        uses: draarivpatel-ui/sentinel-lint@v0.4.0
         with:
           path: .
           format: sarif
@@ -151,11 +151,12 @@ severity, documentation links and remediation text.
 
 ## Rules
 
-All 28 rules are ordinary plugins. There is no privileged path in the engine.
+All 31 rules are ordinary plugins. There is no privileged path in the engine.
 
 | Rule | Severity | Catches |
 | ---- | -------- | ------- |
 | `actions/script-injection` | critical | Untrusted context interpolated into a `run:` script |
+| `actions/expression-dataflow` | error | Step env derived from untrusted context expanded unsafely in shell |
 | `actions/unpinned-action` | warning | Third-party action on a mutable tag or branch |
 | `actions/write-all-permissions` | error | Workflow grants `write-all` token permissions |
 | `actions/pull-request-target-checkout` | critical | `pull_request_target` checks out fork code |
@@ -173,11 +174,13 @@ All 28 rules are ordinary plugins. There is no privileged path in the engine.
 | `container/host-network` | error | Compose service uses `network_mode: host` |
 | `container/docker-socket-mount` | critical | Compose service mounts `/var/run/docker.sock` |
 | `mcp/plaintext-secret` | critical | Literal credential in an MCP manifest |
+| `mcp/cross-server-toxic-flow` | error | External content MCP server shares a client with an unmitigated privileged server |
 | `mcp/unpinned-npx-package` | warning | `npx` package without an exact version |
 | `mcp/shell-metacharacter-arg` | error | Server argument a shell would interpret |
 | `mcp/broad-filesystem-root` | error | Filesystem server rooted at `/` or `~` |
 | `mcp/insecure-remote-url` | error | Remote MCP endpoint over plain HTTP |
 | `mcp/invalid-config` | warning | Manifest that is not valid JSON |
+| `chain/ci-to-agent-escalation` | critical | Correlated CI evidence with either agent or MCP evidence across the same repository |
 | `repo/hardcoded-token` | critical | Vendor credential shape committed to source |
 | `repo/dangerous-eval` | error | `eval` and `new Function` sinks |
 | `repo/dangerous-html-sink` | error | `innerHTML`, `document.write`, `dangerouslySetInnerHTML` |
@@ -289,7 +292,7 @@ module stored elsewhere; paths named on the command line are not restricted.
 import { scan, formatSarif } from 'sentinel-lint';
 
 const result = await scan({ root: process.cwd() });
-process.stdout.write(formatSarif(result, { version: '0.3.0' }));
+process.stdout.write(formatSarif(result, { version: '0.4.0' }));
 ```
 
 `scan` never throws for a rule failure. A rule that crashes or returns junk
@@ -303,12 +306,16 @@ dataflow analysis, resolve transitive dependencies or replace review. A clean
 scan means the known bad shapes are absent, nothing more. Report suspected
 false negatives through [SECURITY.md](SECURITY.md).
 
+## Release notes
+
+Human-readable release notes live in [CHANGELOG.md](CHANGELOG.md). The release process should copy the matching version section into each GitHub release rather than relying on generated commit lists.
+
 ## Development
 
 ```bash
-npm test          # 646 tests, no install step
+npm ci            # install development-only test dependencies
+npm test          # 755 tests
 npm run self-scan # self scan
-npm ci            # only needed before fuzzing in a fresh checkout
 npm run test:fuzz # fast-check property tests
 ```
 

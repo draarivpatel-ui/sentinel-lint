@@ -313,3 +313,60 @@ test('resolveRules sorts by id and applies overrides', () => {
   assert.equal(ids.includes('actions/unpinned-action'), false);
   assert.equal(resolved.find((rule) => rule.id === 'repo/dangerous-eval').severity, 'critical');
 });
+
+test('engine normalizes valid related evidence for scanned files', async (t) => {
+  const rule = defineRule({
+    id: 'test/related',
+    title: 'related evidence test',
+    severity: 'error',
+    appliesTo: ['target.txt'],
+    check(ctx) {
+      return [{
+        line: 1,
+        column: 1,
+        message: 'primary',
+        related: [{ file: 'target.txt', line: 2, column: 99, message: ' evidence ', kind: 'test/evidence' }],
+      }];
+    },
+  });
+  const result = await scanTree(t, { 'target.txt': 'one\ntwo\n' }, { rules: [rule] });
+  assert.equal(result.findings.length, 1);
+  assert.equal(result.findings[0].related.length, 1);
+  assert.equal(result.findings[0].related[0].column, 4);
+  assert.equal(result.findings[0].related[0].message, 'evidence');
+});
+
+test('engine rejects related evidence outside scanned files with a diagnostic', async (t) => {
+  const rule = defineRule({
+    id: 'test/related-invalid',
+    title: 'invalid related evidence test',
+    severity: 'error',
+    appliesTo: ['target.txt'],
+    check() {
+      return [{
+        line: 1,
+        column: 1,
+        message: 'primary',
+        related: [{ file: '../outside.txt', line: 1, column: 1, message: 'outside' }],
+      }];
+    },
+  });
+  const result = await scanTree(t, { 'target.txt': 'one\n' }, { rules: [rule] });
+  assert.equal(result.findings[0].related, undefined);
+  assert.ok(result.diagnostics.some((entry) => entry.code === 'invalid-related-location'));
+});
+
+test('engine deduplicates identical related entries deterministically', async (t) => {
+  const related = { file: 'target.txt', line: 1, column: 1, message: 'same', kind: 'test/evidence' };
+  const rule = defineRule({
+    id: 'test/related-dedupe',
+    title: 'dedupe related evidence test',
+    severity: 'error',
+    appliesTo: ['target.txt'],
+    check() {
+      return [{ line: 1, column: 1, message: 'primary', related: [related, { ...related }] }];
+    },
+  });
+  const result = await scanTree(t, { 'target.txt': 'one\n' }, { rules: [rule] });
+  assert.equal(result.findings[0].related.length, 1);
+});

@@ -38,6 +38,7 @@ export function toJson(result, options = {}) {
       line: finding.line,
       column: finding.column,
       message: finding.message,
+      related: (finding.related ?? []).map((entry) => ({ ...entry })),
       fix: finding.fix,
       docsUrl: finding.docsUrl,
     })),

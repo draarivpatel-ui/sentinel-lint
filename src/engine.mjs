@@ -14,6 +14,9 @@ import { loadBuiltinRules } from './rules/index.mjs';
 import { walkRepository } from './walk.mjs';
 
 const MAX_DIAGNOSTICS = 100;
+const MAX_RELATED_EVIDENCE_PER_FINDING = 64;
+const MAX_RELATED_EVIDENCE_PER_SCAN = 512;
+const RELATED_KIND_PATTERN = /^[a-z0-9/-]+$/;
 
 function compareStrings(left, right) {
   return left < right ? -1 : left > right ? 1 : 0;
@@ -131,6 +134,7 @@ export async function scan(options = {}) {
   const findings = [];
   const findingKeys = new Set();
   const stats = { suppressed: 0, ruleErrors: 0 };
+  let scanRelatedEvidenceCount = 0;
 
   function linesFor(file) {
     let lines = linesCache.get(file.path);
@@ -150,6 +154,145 @@ export async function scan(options = {}) {
     }
     ignoreCache.set(filePath, ignoreMap);
     return ignoreMap;
+  }
+
+  function normalizeRelated(rule, partial) {
+    if (partial.related === undefined) return [];
+    if (!Array.isArray(partial.related)) {
+      pushDiagnostic({
+        code: 'invalid-related-location',
+        ruleId: rule.id,
+        message: `rule "${rule.id}" provided related evidence that is not an array`,
+      });
+      return [];
+    }
+
+    const entries = [];
+    const seen = new Set();
+    let findingCapReported = false;
+
+    for (let index = 0; index < partial.related.length; index += 1) {
+      if (entries.length >= MAX_RELATED_EVIDENCE_PER_FINDING) {
+        if (!findingCapReported) {
+          findingCapReported = true;
+          pushDiagnostic({
+            code: 'related-evidence-limit',
+            ruleId: rule.id,
+            message: `rule "${rule.id}" related evidence was capped at ${MAX_RELATED_EVIDENCE_PER_FINDING} entries for one finding`,
+          });
+        }
+        break;
+      }
+      const candidate = partial.related[index];
+      const invalid = (reason) => {
+        pushDiagnostic({
+          code: 'invalid-related-location',
+          ruleId: rule.id,
+          message: `rule "${rule.id}" provided invalid related evidence at index ${index}: ${reason}`,
+        });
+      };
+
+      if (!isPlainObject(candidate)) {
+        invalid('entry is not an object');
+        continue;
+      }
+      const filePath = normalizeRepoRelative(candidate.file);
+      if (filePath === null || !filesByPath.has(filePath)) {
+        invalid('file is not a scanned repository file');
+        continue;
+      }
+      if (!Number.isInteger(candidate.line) || candidate.line <= 0) {
+        invalid('line is not a positive integer');
+        continue;
+      }
+      if (!Number.isInteger(candidate.column) || candidate.column <= 0) {
+        invalid('column is not a positive integer');
+        continue;
+      }
+      if (typeof candidate.message !== 'string' || candidate.message.trim().length === 0) {
+        invalid('message is empty');
+        continue;
+      }
+      if (
+        candidate.kind !== undefined &&
+        (typeof candidate.kind !== 'string' ||
+          candidate.kind.length > 80 ||
+          !RELATED_KIND_PATTERN.test(candidate.kind))
+      ) {
+        invalid('kind contains unsupported characters');
+        continue;
+      }
+
+      const relatedFile = filesByPath.get(filePath);
+      const relatedLines = linesFor(relatedFile);
+      const maxLine = Math.max(1, relatedLines.length);
+      if (candidate.line > maxLine) {
+        invalid(`line ${candidate.line} is beyond the end of ${filePath}`);
+        continue;
+      }
+
+      const lineText = relatedLines[candidate.line - 1] ?? '';
+      const column = Math.min(candidate.column, lineText.length + 1);
+      const entry = {
+        file: filePath,
+        line: candidate.line,
+        column,
+        message: candidate.message.trim(),
+      };
+
+      if (candidate.endLine !== undefined) {
+        if (Number.isInteger(candidate.endLine) && candidate.endLine >= entry.line && candidate.endLine <= maxLine) {
+          entry.endLine = candidate.endLine;
+        }
+      }
+      if (candidate.endColumn !== undefined) {
+        const endLine = entry.endLine ?? entry.line;
+        const endLineText = relatedLines[endLine - 1] ?? '';
+        if (
+          Number.isInteger(candidate.endColumn) &&
+          candidate.endColumn > 0 &&
+          candidate.endColumn <= endLineText.length + 1 &&
+          (endLine > entry.line || candidate.endColumn >= entry.column)
+        ) {
+          entry.endColumn = candidate.endColumn;
+        }
+      }
+      if (candidate.kind !== undefined) entry.kind = candidate.kind;
+
+      const key = JSON.stringify([
+        entry.file,
+        entry.line,
+        entry.column,
+        entry.endLine ?? null,
+        entry.endColumn ?? null,
+        entry.message,
+        entry.kind ?? null,
+      ]);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      entries.push(entry);
+    }
+
+    return entries;
+  }
+
+  function chargeScanEvidence(rule, entries) {
+    if (scanRelatedEvidenceCount + entries.length <= MAX_RELATED_EVIDENCE_PER_SCAN) {
+      scanRelatedEvidenceCount += entries.length;
+      return entries;
+    }
+    const allowed = Math.max(0, MAX_RELATED_EVIDENCE_PER_SCAN - scanRelatedEvidenceCount);
+    scanRelatedEvidenceCount += allowed;
+    pushDiagnostic({
+      code: 'related-evidence-scan-limit',
+      ruleId: rule.id,
+      message: `scan related evidence was capped at ${MAX_RELATED_EVIDENCE_PER_SCAN} entries`,
+    });
+    const firstSurfaceIndex = entries.findIndex((entry) => typeof entry.kind === 'string' && !entry.kind.startsWith('workflow/'));
+    if (firstSurfaceIndex > 0 && allowed <= firstSurfaceIndex && allowed > 0) {
+      return [...entries.slice(0, allowed - 1), entries[firstSurfaceIndex]];
+    }
+    return entries.slice(0, allowed);
   }
 
   function record(rule, partial, file, lineCount) {
@@ -201,9 +344,12 @@ export async function scan(options = {}) {
       return;
     }
 
-    const key = `${rule.id}|${findingFile ?? ''}|${line}|${column}|${message}`;
+    const stableRelated = normalizeRelated(rule, partial);
+    const relatedKey = stableRelated.length === 0 ? '' : JSON.stringify(stableRelated);
+    const key = `${rule.id}|${findingFile ?? ''}|${line}|${column}|${message}|${relatedKey}`;
     if (findingKeys.has(key)) return;
     findingKeys.add(key);
+    const related = chargeScanEvidence(rule, stableRelated);
 
     const finding = {
       ruleId: rule.id,
@@ -219,6 +365,10 @@ export async function scan(options = {}) {
       message,
     };
 
+    if (related.length > 0) {
+      finding.related = related;
+    }
+
     if (Number.isInteger(partial.endLine) && partial.endLine >= line) {
       finding.endLine = partial.endLine;
     }
@@ -233,6 +383,10 @@ export async function scan(options = {}) {
     const collected = [];
     ctx.report = (...args) => {
       collected.push(coerceReport(args));
+    };
+    ctx.diagnostic = (code, message) => {
+      if (typeof code !== 'string' || code.trim() === '' || typeof message !== 'string' || message.trim() === '') return;
+      pushDiagnostic({ code: code.trim(), ruleId: rule.id, message: message.trim() });
     };
 
     let returned;

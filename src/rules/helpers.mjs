@@ -150,6 +150,32 @@ export function isSecretishName(name) {
   );
 }
 
+
+/**
+ * Make a repository controlled label safe to copy into evidence. Control
+ * characters are removed, whitespace is flattened, credential-shaped spans are
+ * redacted, and the result is capped.
+ */
+export function safeEvidenceLabel(value, limit = 48, fallback = '(unnamed)') {
+  let text = String(value ?? '').replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\p{Cf}/gu, '');
+  const matches = findTokenMatches(text);
+  if (matches.length > 0) {
+    let redacted = '';
+    let cursor = 0;
+    for (const match of matches) {
+      redacted += text.slice(cursor, match.index);
+      redacted += '[redacted]';
+      cursor = match.index + match.value.length;
+    }
+    redacted += text.slice(cursor);
+    text = redacted;
+  }
+  text = text.replace(/\s+/g, ' ').trim();
+  if (text.length === 0) text = fallback;
+  const chars = Array.from(text);
+  return chars.length > limit ? `${chars.slice(0, limit).join('')}...` : text;
+}
+
 /**
  * Vendor token shapes. These are regexes over synthetic formats only; no real
  * credential is embedded anywhere in this package.

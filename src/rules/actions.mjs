@@ -8,6 +8,17 @@
  */
 
 import { defineRule } from '../rule-api.mjs';
+import { analyzeShellTaint } from './expression-taint.mjs';
+import {
+  collectPermissionEntries,
+  collectPullRequestTargetTriggers,
+  findYamlScalarBlockEnd,
+  indexWorkflowSteps,
+  indexYamlAnchors,
+  lookupYamlAnchor,
+  posixShellScope,
+  sourcePositionAt,
+} from './workflow-steps.mjs';
 
 const WORKFLOW_GLOBS = [
   '.github/workflows/*.yml',
@@ -19,6 +30,10 @@ const WORKFLOW_GLOBS = [
 ];
 const REPOSITORY_WORKFLOW_GLOBS = ['.github/workflows/*.yml', '.github/workflows/*.yaml'];
 const DOCS = 'docs/rules.md#';
+
+function compareText(left, right) {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
 
 function leadingIndent(line) {
   const match = /^[ \t]*/.exec(line);
@@ -44,7 +59,7 @@ const RUN_KEY_RE = /^([ \t]*)(?:-[ \t]+)?(?:(['"])run\2|run)[ \t]*:[ \t]*(.*)$/;
  * @returns {string}
  */
 function stripNodeProperties(value) {
-  let rest = String(value).trim();
+  let rest = stripYamlComment(String(value)).trim();
   for (;;) {
     const match = /^(?:&[A-Za-z0-9_-]+|![^\s]+)[ \t]+/.exec(rest);
     if (match === null) return rest;
@@ -66,23 +81,12 @@ function isBlockIndicator(rest) {
  * starts after `startIndex`.
  */
 function findBlockEnd(lines, startIndex, baseIndent) {
-  let end = startIndex;
-  let cursor = startIndex + 1;
-  while (cursor < lines.length) {
-    const line = lines[cursor];
-    if (line.trim() === '') {
-      const next = lines[cursor + 1];
-      if (next !== undefined && leadingIndent(next) > baseIndent) {
-        cursor += 1;
-        continue;
-      }
-      break;
-    }
-    if (leadingIndent(line) <= baseIndent) break;
-    end = cursor;
-    cursor += 1;
-  }
-  return end;
+  return findYamlScalarBlockEnd(lines, startIndex, baseIndent);
+}
+
+function runKeyIndent(line) {
+  const prefix = /^[ \t]*(?:-[ \t]+)?/.exec(line);
+  return prefix === null ? 0 : prefix[0].length;
 }
 
 /**
@@ -90,28 +94,31 @@ function findBlockEnd(lines, startIndex, baseIndent) {
  * "run: *deploy" are resolved by YAML before the runner sees the workflow,
  * so the anchored text must be scanned as if it appeared inline.
  */
-function collectAnchoredBlocks(lines) {
+function collectAnchoredBlocks(lines, options = {}) {
   const anchors = new Map();
-  for (let index = 0; index < lines.length; index += 1) {
+  const indexed = indexYamlAnchors(lines, options);
+  for (const anchored of indexed.definitions) {
+    const index = anchored.lineIndex;
     const line = lines[index];
-    if (isCommentLine(line)) continue;
-    const match = /(?:^|[\s:-])&([A-Za-z0-9_-]+)(?=\s|$)/.exec(line);
-    if (match === null) continue;
-    const name = match[1];
-    const after = line.slice(match.index + match[0].length);
+    const after = line.slice(anchored.afterStart);
     const rest = stripNodeProperties(after);
-    const baseIndent = leadingIndent(line);
+    const baseIndent = anchored.scalarBaseIndent ?? leadingIndent(line);
+    let record = null;
     if (isBlockIndicator(rest)) {
       const end = findBlockEnd(lines, index, baseIndent);
-      if (end > index) anchors.set(name, { startLine: index + 1, endLine: end + 1 });
+      if (end > index) record = { startLine: index + 1, endLine: end + 1 };
     } else if (rest === '' || rest.startsWith('#')) {
       const end = findBlockEnd(lines, index, baseIndent);
-      if (end > index) anchors.set(name, { startLine: index + 2, endLine: end + 1 });
+      if (end > index) record = { startLine: index + 2, endLine: end + 1 };
     } else {
-      anchors.set(name, { startLine: index + 1, endLine: index + 1 });
+      record = { startLine: index + 1, endLine: index + 1 };
     }
+    if (record === null) continue;
+    record.lineIndex = index;
+    if (!anchors.has(anchored.name)) anchors.set(anchored.name, []);
+    anchors.get(anchored.name).push(record);
   }
-  return anchors;
+  return { byName: anchors, diagnostics: indexed.diagnostics };
 }
 
 /**
@@ -121,13 +128,18 @@ function collectAnchoredBlocks(lines) {
  * aliases are all valid YAML that GitHub executes, so they are collected the
  * same way as the common block scalar form.
  */
-export function collectRunBlocks(lines) {
-  const anchors = collectAnchoredBlocks(lines);
+export function collectRunBlocks(lines, options = {}) {
+  const anchors = collectAnchoredBlocks(lines, options);
+  if (Array.isArray(options.diagnostics)) {
+    for (const diagnostic of anchors.diagnostics) {
+      if (!options.diagnostics.some((entry) => entry.code === diagnostic.code)) options.diagnostics.push(diagnostic);
+    }
+  }
   const blocks = [];
   for (let index = 0; index < lines.length; index += 1) {
     const match = RUN_KEY_RE.exec(lines[index]);
     if (match === null) continue;
-    const baseIndent = match[1].length;
+    const baseIndent = runKeyIndent(lines[index]);
     const rest = stripNodeProperties(match[3] ?? '');
 
     if (isBlockIndicator(rest)) {
@@ -148,9 +160,12 @@ export function collectRunBlocks(lines) {
     }
 
     const alias = /^\*([A-Za-z0-9_-]+)$/.exec(rest);
-    if (alias !== null && anchors.has(alias[1])) {
-      blocks.push(anchors.get(alias[1]));
-      continue;
+    if (alias !== null) {
+      const anchored = lookupYamlAnchor(anchors, alias[1], index);
+      if (anchored !== undefined) {
+        blocks.push({ startLine: anchored.startLine, endLine: anchored.endLine });
+        continue;
+      }
     }
 
     blocks.push({ startLine: index + 1, endLine: index + 1 });
@@ -224,7 +239,9 @@ const scriptInjection = defineRule({
   appliesTo: WORKFLOW_GLOBS,
   check(ctx) {
     const lines = workflowLines(ctx.text);
-    const blocks = collectRunBlocks(lines);
+    const yamlDiagnostics = [];
+    const blocks = collectRunBlocks(lines, { diagnostics: yamlDiagnostics });
+    for (const diagnostic of yamlDiagnostics) ctx.diagnostic?.(diagnostic.code, diagnostic.message);
     if (blocks.length === 0) return [];
 
     const findings = [];
@@ -257,6 +274,134 @@ const scriptInjection = defineRule({
         match = regex.exec(text);
       }
     }
+    return findings;
+  },
+});
+
+const expressionDataflow = defineRule({
+  id: 'actions/expression-dataflow',
+  title: 'Untrusted step env data is expanded unsafely in a shell script',
+  category: 'actions',
+  severity: 'error',
+  cwe: 'CWE-94',
+  owasp: ['A03:2021-Injection'],
+  docsUrl: DOCS + 'actionsexpression-dataflow',
+  rationale:
+    'Assigning attacker controlled GitHub context to env is safe only while the shell keeps it as data. Unquoted expansion, command-position use, eval, source and shell -c turn that data back into shell syntax inside the same step.',
+  fix: 'Use the env variable only as a double-quoted data argument, or pass it to a non-shell API. Never use it as a command or feed it to eval, source or shell -c.',
+  appliesTo: WORKFLOW_GLOBS,
+  check(ctx) {
+    const steps = indexWorkflowSteps(ctx.text);
+    for (const diagnostic of steps.diagnostics ?? []) {
+      ctx.diagnostic?.(diagnostic.code, diagnostic.message);
+    }
+    const findings = [];
+
+    for (const step of steps) {
+      if (step.run === null || step.duplicateRun || step.duplicateEnv) continue;
+      if (!posixShellScope(step).posix) continue;
+
+      const tainted = [];
+      const seenNames = new Set();
+      for (const entry of step.env) {
+        if (seenNames.has(entry.name)) continue;
+        if (!entry.expressions.some((expression) => isUntrustedExpression(expression.text))) continue;
+        seenNames.add(entry.name);
+        tainted.push(entry);
+      }
+      if (tainted.length === 0) continue;
+
+      const source = { text: step.run.text, parts: step.run.parts, segments: step.run.segments };
+      const analysis = analyzeShellTaint(
+        step.run.text,
+        tainted.map((entry) => ({ name: entry.name, sourceEnv: entry.name })),
+      );
+      for (const diagnostic of analysis.diagnostics) {
+        ctx.diagnostic?.(diagnostic.code, diagnostic.message);
+      }
+      if (analysis.events.length === 0) continue;
+
+      const envByName = new Map(tainted.map((entry) => [entry.name, entry]));
+      const groups = new Map();
+      for (const event of analysis.events) {
+        if (!groups.has(event.sourceEnv)) groups.set(event.sourceEnv, []);
+        groups.get(event.sourceEnv).push(event);
+      }
+
+      const orderedGroups = [...groups.entries()].sort((left, right) => {
+        const firstLeft = left[1][0];
+        const firstRight = right[1][0];
+        return firstLeft.start - firstRight.start || compareText(left[0], right[0]);
+      });
+
+      for (const [sourceEnv, events] of orderedGroups) {
+        const env = envByName.get(sourceEnv);
+        if (env === undefined) continue;
+        events.sort((left, right) => left.start - right.start || left.end - right.end);
+        const first = events[0];
+        const position = sourcePositionAt(source, first.start);
+        const endPosition = sourcePositionAt(source, first.end);
+        const copiedName = first.copied ? first.copyName ?? first.variableName : null;
+        let message;
+        if (first.copied) {
+          message = `Tainted shell variable "${copiedName}" is derived from step env variable "${sourceEnv}" and is expanded unsafely in this shell script. Quote the original env use as data or remove the copy into shell code.`;
+        } else if (first.kind === 'command-word') {
+          message = `Tainted step env variable "${sourceEnv}" controls part of the shell command word even though command selection must not be attacker controlled. Replace it with a fixed command and validated arguments.`;
+        } else if (first.kind === 'redirection-target') {
+          message = `Tainted step env variable "${sourceEnv}" is used as a shell redirection target, so attacker-controlled text can choose or alter an output path. Validate the path or replace it with a fixed location.`;
+        } else if (first.kind === 'dangerous-consumer' || first.kind === 'shell-fed-heredoc') {
+          message = `Tainted step env variable "${sourceEnv}" is passed to eval, source or a shell -c command. Quoting does not make that safe because the consumer interprets the value as code.`;
+        } else {
+          message = `Tainted step env variable "${sourceEnv}" assigned from an untrusted GitHub event expression is expanded without double quotes in this shell script. Word splitting and globbing can alter command arguments or paths, so use "$${sourceEnv}" as data or pass it to a non-shell API.`;
+        }
+
+        const related = [
+          {
+            file: ctx.path,
+            line: env.line,
+            column: env.column,
+            message: 'step env assignment evidence',
+            kind: 'actions/env-assignment',
+          },
+        ];
+        const copyEvent = events.find((event) => event.copied && event.copyStart !== null);
+        if (copyEvent !== undefined) {
+          const copyPosition = sourcePositionAt(source, copyEvent.copyStart);
+          related.push({
+            file: ctx.path,
+            line: copyPosition.line,
+            column: copyPosition.column,
+            message: `copied shell variable "${copyEvent.copyName ?? copyEvent.variableName}" assignment evidence`,
+            kind: 'actions/copy-assignment',
+          });
+        }
+        const shownEvents = events.slice(0, 4);
+        const omittedUses = events.length - shownEvents.length;
+        if (omittedUses > 0) {
+          message += ` ${omittedUses} additional unsafe use${omittedUses === 1 ? '' : 's'} omitted from related evidence.`;
+        }
+        for (const event of shownEvents) {
+          const usePosition = sourcePositionAt(source, event.start);
+          related.push({
+            file: ctx.path,
+            line: usePosition.line,
+            column: usePosition.column,
+            message: `unsafe use of "${event.variableName}" evidence`,
+            kind: 'actions/unsafe-use',
+          });
+        }
+
+        findings.push({
+          line: position.line,
+          column: position.column,
+          endLine: endPosition.line,
+          endColumn: endPosition.column,
+          message,
+          related,
+        });
+      }
+    }
+
     return findings;
   },
 });
@@ -823,6 +968,19 @@ function isPinnedByActionsLock(spec, workflowPath, lock) {
   return dependency !== undefined && LOCKFILE_COMMIT_RE.test(dependency.commit ?? '');
 }
 
+export function assessUnpinnedActionReference(spec, workflowPath, config, lock) {
+  if (spec.startsWith('./') || spec.startsWith('$/') || spec.startsWith('docker://')) return null;
+  const at = spec.lastIndexOf('@');
+  const pathPart = at === -1 ? spec : spec.slice(0, at);
+  const owner = pathPart.split('/')[0].toLowerCase();
+  if (FIRST_PARTY_ACTION_OWNERS.has(owner)) return null;
+  if (isTrustedActionPath(pathPart, configuredTrustedActions(config))) return null;
+  const ref = at === -1 ? null : spec.slice(at + 1);
+  if (ref !== null && isPinnedActionRef(ref)) return null;
+  if (isPinnedByActionsLock(spec, workflowPath, lock)) return null;
+  return { ref, pathPart };
+}
+
 const unpinnedAction = defineRule({
   id: 'actions/unpinned-action',
   title: 'Third-party action is referenced by a mutable tag or branch',
@@ -853,25 +1011,15 @@ const unpinnedAction = defineRule({
         });
         continue;
       }
-      if (spec.startsWith('./') || spec.startsWith('$/') || spec.startsWith('docker://')) continue;
-
-      const at = spec.lastIndexOf('@');
-      const pathPart = at === -1 ? spec : spec.slice(0, at);
-      const owner = pathPart.split('/')[0].toLowerCase();
-      if (FIRST_PARTY_ACTION_OWNERS.has(owner)) continue;
-      if (isTrustedActionPath(pathPart, configuredTrustedActions(ctx.config))) continue;
-
-      const ref = at === -1 ? null : spec.slice(at + 1);
-      if (ref !== null && isPinnedActionRef(ref)) continue;
-      if (isPinnedByActionsLock(spec, ctx.path, lock)) continue;
-
+      const assessment = assessUnpinnedActionReference(spec, ctx.path, ctx.config, lock);
+      if (assessment === null) continue;
       findings.push({
         line: index + 1,
         column,
         message:
-          ref === null
+          assessment.ref === null
             ? `Third-party action "${spec}" has no version reference and is not commit-pinned in the workflow or lockfile; pin it to a full 40 character commit SHA.`
-            : `Third-party action "${spec}" uses ref "${ref}" but is not commit-pinned in the workflow or lockfile; pin it to a full 40 character commit SHA.`,
+            : `Third-party action "${spec}" uses ref "${assessment.ref}" but is not commit-pinned in the workflow or lockfile; pin it to a full 40 character commit SHA.`,
       });
     }
     return findings;
@@ -890,66 +1038,60 @@ const writeAllPermissions = defineRule({
   fix: 'Declare least privilege, for example permissions: { contents: read }, and grant write scopes only on the job that needs them.',
   appliesTo: WORKFLOW_GLOBS,
   check(ctx) {
-    const findings = [];
-    const lines = workflowLines(ctx.text);
-    for (let index = 0; index < lines.length; index += 1) {
-      const line = lines[index];
-      if (isCommentLine(line)) continue;
-      const match = /^([ \t]*)(?:-[ \t]+)?(?:(['"])permissions\2|permissions)[ \t]*:[ \t]*(.*)$/.exec(
-        line,
-      );
-      if (match === null) continue;
-      const value = stripNodeProperties(match[3] ?? '');
-      if (value === '' || value.startsWith('#')) continue;
-      const token = /^[^\s#]+/.exec(value);
-      if (token === null) continue;
-      let scalar = token[0];
-      if (scalar.length >= 2) {
-        const quote = scalar[0];
-        if ((quote === '"' || quote === "'") && scalar[scalar.length - 1] === quote) {
-          scalar = scalar.slice(1, -1);
-        }
-      }
-      // Permission values are matched case-insensitively so "Write-All"
-      // cannot bypass a lowercase comparison.
-      if (scalar.toLowerCase() !== 'write-all') continue;
-      findings.push({
-        line: index + 1,
-        column: match[1].length + 1,
+    return collectPermissionEntries(ctx.text)
+      .filter((entry) => entry.value.toLowerCase() === 'write-all')
+      .map((entry) => ({
+        line: entry.line,
+        column: entry.column,
         message:
           'This workflow grants the GITHUB_TOKEN write-all permissions. Declare the smallest read and write scopes each job needs.',
-      });
-    }
-    return findings;
+      }));
   },
 });
 
 export function hasPullRequestTarget(lines) {
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index];
-    if (isCommentLine(line)) continue;
-    // Key under `on:` (block style), with or without quotes.
-    if (/^[ \t]*(?:-[ \t]+)?['"]?pull_request_target['"]?[ \t]*:/.test(line)) return true;
-    // `on: pull_request_target` scalar.
-    if (/^[ \t]*on[ \t]*:[ \t]*['"]?pull_request_target['"]?[ \t]*(?:#.*)?$/.test(line)) return true;
-    // Flow sequence, inline or on the line after `on:`.
-    if (/^[ \t]*on[ \t]*:[ \t]*\[[^\]]*\bpull_request_target\b/.test(line)) return true;
-    if (/^[ \t]*\[[^\]]*\bpull_request_target\b[^\]]*\][ \t]*(?:#.*)?$/.test(line)) return true;
-    // Flow mapping such as `on: {push: {}, pull_request_target: {}}`.
-    const flow = /^[ \t]*on[ \t]*:[ \t]*\{(.*)\}[ \t]*(?:#.*)?$/.exec(line);
-    if (flow !== null && /\bpull_request_target\b/.test(flow[1])) return true;
-    if (/^[ \t]*\{.*\bpull_request_target\b.*\}[ \t]*(?:#.*)?$/.test(line)) return true;
-    // A flow collection that opens on one line and closes on a later one.
-    if (/^[ \t]*on[ \t]*:[ \t]*[\[{][^\]}]*$/.test(line)) {
-      for (let cursor = index + 1; cursor < lines.length; cursor += 1) {
-        if (/\bpull_request_target\b/.test(lines[cursor])) return true;
-        if (/[\]}]/.test(lines[cursor])) break;
+  return collectPullRequestTargetTriggers(lines).length > 0;
+}
+
+/**
+ * Structurally collect checkout inputs that put pull request code into a
+ * pull_request_target workflow. Inputs on any other action are not checkout
+ * evidence, even when their names happen to be ref or repository.
+ */
+export function collectPullRequestTargetCheckoutEvidence(lines, diagnostics = null) {
+  if (!hasPullRequestTarget(lines)) return [];
+  const steps = indexWorkflowSteps(lines.join('\n'));
+  if (diagnostics !== null) diagnostics.push(...(steps.diagnostics ?? []));
+  const findings = [];
+  for (const step of steps) {
+    if (typeof step.uses !== 'string') continue;
+    const actionPath = step.uses.split('@')[0].toLowerCase();
+    if (actionPath !== 'actions/checkout') continue;
+    for (const input of step.with ?? []) {
+      const expression = expressionText(input.value ?? '');
+      const inputName = input.name.toLowerCase();
+      if (inputName === 'ref') {
+        const headRef = /github\.(?:event\.pull_request\.head\.(?:sha|ref)|head_ref)/.test(expression);
+        const pullNumber = /github\.event\.pull_request\.number/.test(expression);
+        const pullRef = /\brefs\/pull\//.test(input.value ?? '') && expression.length > 0;
+        if (!headRef && !pullNumber && !pullRef) continue;
+        findings.push({
+          line: input.valueLine,
+          column: input.valueColumn,
+          kind: 'head',
+          message: 'pull_request_target runs with repository secrets, but this checkout uses the pull request head. Replace the trigger with pull_request, or isolate this checkout in an unprivileged workflow.',
+        });
+      } else if (inputName === 'repository' && /github\.event\.pull_request\.head\.repo/.test(expression)) {
+        findings.push({
+          line: input.valueLine,
+          column: input.valueColumn,
+          kind: 'repository',
+          message: 'pull_request_target checks out the fork repository, so outside code can run with base repository secrets and a write scoped token.',
+        });
       }
     }
-    // Block sequence entry, with an optional trailing comment.
-    if (/^[ \t]*-[ \t]+['"]?pull_request_target['"]?[ \t]*(?:#.*)?$/.test(line)) return true;
   }
-  return false;
+  return findings;
 }
 
 const REF_VALUE_RE = /^([ \t]*)(?:-[ \t]+)?(?:(['"])ref\2|ref)[ \t]*:[ \t]*(.*)$/;
@@ -987,11 +1129,14 @@ function collectKeyValues(lines, pattern) {
  */
 function expressionText(value) {
   const parts = [];
-  const regex = /\$\{\{([\s\S]*?)\}\}/g;
-  let match = regex.exec(value);
-  while (match !== null) {
-    parts.push(match[1].replace(/\s+/g, ''));
-    match = regex.exec(value);
+  let index = 0;
+  while (index < value.length) {
+    const start = value.indexOf('${{', index);
+    if (start === -1) break;
+    const end = value.indexOf('}}', start + 3);
+    if (end === -1) break;
+    parts.push(value.slice(start + 3, end).replace(/\s+/g, ''));
+    index = end + 2;
   }
   return parts.join(' ');
 }
@@ -1009,35 +1154,14 @@ const pullRequestTargetCheckout = defineRule({
   appliesTo: WORKFLOW_GLOBS,
   check(ctx) {
     const lines = workflowLines(ctx.text);
-    if (!hasPullRequestTarget(lines)) return [];
-
-    const findings = [];
-    for (const entry of collectKeyValues(lines, REF_VALUE_RE)) {
-      const expression = expressionText(entry.value);
-      const headRef = /github\.(?:event\.pull_request\.head\.(?:sha|ref)|head_ref)/.test(
-        expression,
-      );
-      const pullNumber = /github\.event\.pull_request\.number/.test(expression);
-      const pullRef = /\brefs\/pull\//.test(entry.value) && expression.length > 0;
-      if (!headRef && !pullNumber && !pullRef) continue;
-      findings.push({
-        line: entry.line,
-        column: entry.column,
-        message:
-          'pull_request_target runs with repository secrets, but this checkout uses the pull request head. Replace the trigger with pull_request, or isolate this checkout in an unprivileged workflow.',
-      });
-    }
-
-    for (const entry of collectKeyValues(lines, REPOSITORY_VALUE_RE)) {
-      if (!/github\.event\.pull_request\.head\.repo/.test(expressionText(entry.value))) continue;
-      findings.push({
-        line: entry.line,
-        column: entry.column,
-        message:
-          'pull_request_target checks out the fork repository, so outside code can run with base repository secrets and a write scoped token.',
-      });
-    }
-    return findings;
+    const parserDiagnostics = [];
+    const evidence = collectPullRequestTargetCheckoutEvidence(lines, parserDiagnostics);
+    for (const diagnostic of parserDiagnostics) ctx.diagnostic?.(diagnostic.code, diagnostic.message);
+    return evidence.map((entry) => ({
+      line: entry.line,
+      column: entry.column,
+      message: entry.message,
+    }));
   },
 });
 
@@ -1252,7 +1376,9 @@ const envFileInjection = defineRule({
   appliesTo: WORKFLOW_GLOBS,
   check(ctx) {
     const lines = workflowLines(ctx.text);
-    const blocks = collectRunBlocks(lines);
+    const yamlDiagnostics = [];
+    const blocks = collectRunBlocks(lines, { diagnostics: yamlDiagnostics });
+    for (const diagnostic of yamlDiagnostics) ctx.diagnostic?.(diagnostic.code, diagnostic.message);
     const findings = [];
 
     for (const block of blocks) {
@@ -1285,6 +1411,7 @@ const envFileInjection = defineRule({
 
 export const actionRules = Object.freeze([
   scriptInjection,
+  expressionDataflow,
   unpinnedAction,
   writeAllPermissions,
   pullRequestTargetCheckout,

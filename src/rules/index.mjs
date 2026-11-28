@@ -6,11 +6,12 @@
 
 import { actionRules } from './actions.mjs';
 import { agentRules } from './agent.mjs';
+import { chainRules } from './chains.mjs';
 import { containerRules } from './containers.mjs';
 import { mcpRules } from './mcp.mjs';
 import { repoRules } from './repo.mjs';
 
-export const BUILTIN_RULES = Object.freeze([...actionRules, ...agentRules, ...containerRules, ...mcpRules, ...repoRules]);
+export const BUILTIN_RULES = Object.freeze([...actionRules, ...agentRules, ...chainRules, ...containerRules, ...mcpRules, ...repoRules]);
 export const RULE_COUNT = BUILTIN_RULES.length;
 
 /**

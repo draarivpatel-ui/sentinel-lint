@@ -9,6 +9,9 @@ import {
   matchesGlob,
   parseJsonDocument,
 } from '../src/index.mjs';
+import { analyzeShellTaint, lexShell } from '../src/rules/expression-taint.mjs';
+import { buildMcpToxicGraph } from '../src/rules/mcp-graph.mjs';
+import { extractExpressions, indexWorkflowSteps } from '../src/rules/workflow-steps.mjs';
 
 const DEFAULT_FUZZ_SEED = 20261127;
 
@@ -162,6 +165,38 @@ test('double-star suffix globs match descendants and reject differing leaves', (
       assert.equal(matchesGlob(candidate, `**/${leaf}`), true);
       assert.equal(matchesGlob(`${path}/x${leaf}`, `**/${leaf}`), false);
       assert.equal(matchesGlob(`${path}/${leaf}x`, `**/${leaf}`), false);
+    }),
+    { numRuns: 100, seed: fuzzSeed() },
+  );
+});
+
+
+const shellFragment = fc.string({ maxLength: 96 });
+
+test('shell lexer and taint analysis never throw on generated shell text', () => {
+  fc.assert(
+    fc.property(shellFragment, (input) => {
+      assert.doesNotThrow(() => lexShell(input));
+      assert.doesNotThrow(() => analyzeShellTaint(input, [{ name: 'TAINTED', sourceEnv: 'TAINTED' }]));
+    }),
+    { numRuns: 100, seed: fuzzSeed() },
+  );
+});
+
+test('workflow step indexing never throws on generated workflow-like text', () => {
+  fc.assert(
+    fc.property(shellFragment, (input) => {
+      assert.doesNotThrow(() => indexWorkflowSteps(`jobs:\n  test:\n    steps:\n      - run: ${input}\n`));
+      assert.doesNotThrow(() => extractExpressions(input));
+    }),
+    { numRuns: 100, seed: fuzzSeed() },
+  );
+});
+
+test('mcp graph construction never throws on generated server-shaped values', () => {
+  fc.assert(
+    fc.property(fc.jsonValue({ maxDepth: 3 }), (value) => {
+      assert.doesNotThrow(() => buildMcpToxicGraph(parseJsonDocument(JSON.stringify({ mcpServers: value }))));
     }),
     { numRuns: 100, seed: fuzzSeed() },
   );

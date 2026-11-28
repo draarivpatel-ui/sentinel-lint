@@ -19,25 +19,28 @@ const NEW_RULE_IDS = [
   'container/privileged-mode',
   'container/host-network',
   'container/docker-socket-mount',
+  'chain/ci-to-agent-escalation',
+  'mcp/cross-server-toxic-flow',
+  'actions/expression-dataflow',
 ];
 
 function driverRule(ruleId) {
   return toSarif(makeResult()).runs[0].tool.driver.rules.find((rule) => rule.id === ruleId);
 }
 
-test('every v0.3 security rule is present in the built in pack', () => {
+test('every v0.3 and v0.4 security rule is present in the built in pack', () => {
   const ids = new Set(BUILTIN_RULES.map((rule) => rule.id));
   for (const ruleId of NEW_RULE_IDS) assert.ok(ids.has(ruleId), ruleId);
 });
 
-test('every v0.3 security rule carries CWE metadata', () => {
+test('every v0.3 and v0.4 security rule carries CWE metadata', () => {
   for (const ruleId of NEW_RULE_IDS) {
     const rule = BUILTIN_RULES.find((entry) => entry.id === ruleId);
     assert.match(rule.cwe, /^CWE-\d+$/, ruleId);
   }
 });
 
-test('every v0.3 security rule carries OWASP metadata', () => {
+test('every v0.3 and v0.4 security rule carries OWASP metadata', () => {
   for (const ruleId of NEW_RULE_IDS) {
     const rule = BUILTIN_RULES.find((entry) => entry.id === ruleId);
     assert.ok(Array.isArray(rule.owasp), ruleId);
@@ -45,7 +48,7 @@ test('every v0.3 security rule carries OWASP metadata', () => {
   }
 });
 
-test('every v0.3 security rule carries remediation text', () => {
+test('every v0.3 and v0.4 security rule carries remediation text', () => {
   for (const ruleId of NEW_RULE_IDS) {
     const rule = BUILTIN_RULES.find((entry) => entry.id === ruleId);
     assert.ok(rule.fix.length > 30, ruleId);
@@ -90,7 +93,7 @@ test('SARIF tags include the security and category taxonomies', () => {
 
 test('SARIF driver metadata points at the matching rule documentation anchor', () => {
   const rule = driverRule('actions/missing-permissions');
-  assert.equal(rule.helpUri, 'docs/rules.md#actionsmissing-permissions');
+  assert.equal(rule.helpUri, 'https://github.com/draarivpatel-ui/sentinel-lint/blob/main/docs/rules.md#actionsmissing-permissions');
 });
 
 test('JSON rule metadata exposes OWASP taxonomy values', () => {

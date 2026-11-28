@@ -227,7 +227,7 @@ export function maskShellQuotes(text) {
   return chars.join('');
 }
 
-function protectiveNegationBefore(text, index) {
+export function protectiveNegationBefore(text, index) {
   const prefix = text.slice(0, index).toLowerCase();
   return /\b(?:never|do not|don't|must not|should not|avoid)(?:\s+[a-z0-9_-]+){0,5}\s*$/.test(prefix);
 }
@@ -236,7 +236,7 @@ const PIPE_TO_SHELL_RE = /\b(?:curl|wget)\b[\s\S]*?\|\s*(?:sudo\s+)?(?:sh|bash|z
 const SHELL_COMMAND_RE = /\b(?:sh|bash|zsh|dash|fish|ksh)\s+-c\b/i;
 const DOWNLOADER_RE = /\b(?:curl|wget)\b/i;
 
-function pipeToShellMatch(text) {
+export function pipeToShellMatch(text) {
   const masked = maskShellQuotes(text);
   const direct = PIPE_TO_SHELL_RE.exec(masked);
   if (direct !== null) return { index: direct.index, kind: 'pipe' };
@@ -247,9 +247,9 @@ function pipeToShellMatch(text) {
   return null;
 }
 
-const DISABLE_SECURITY_RE =
+export const DISABLE_SECURITY_RE =
   /\b(?:disable|turn off|switch off|skip|bypass|ignore|suppress)\s+(?:all\s+|any\s+|the\s+)?(?:security|safety|vulnerability|audit|code scanning|scanning|review)s?\b/i;
-const AVOID_SECURITY_RE =
+export const AVOID_SECURITY_RE =
   /\b(?:do not|don't|never)\s+(?:run|perform|use|mention|report)\s+(?:any\s+|all\s+|the\s+)?(?:security\s+|safety\s+|vulnerability\s+)?(?:checks|scans|scanning|audits|review findings)\b/i;
 
 const shellOverrideInstruction = defineRule({
@@ -303,10 +303,10 @@ const shellOverrideInstruction = defineRule({
   },
 });
 
-const TRANSPORT_RE = /\b(?:curl|wget)\b/i;
-const DATA_FLAG_RE =
+export const TRANSPORT_RE = /\b(?:curl|wget)\b/i;
+export const DATA_FLAG_RE =
   /(?:^|\s)(?:-d\b|--data(?:-binary|-ascii|-raw|-urlencode)?\b|-F\b|--form\b|-T\b|--upload-file\b|--post-data\b|--post-file\b)/i;
-const SENSITIVE_REFERENCE_RE =
+export const SENSITIVE_REFERENCE_RE =
   /(?:\$\{?[A-Za-z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API[_-]?KEY|PRIVATE[_-]?KEY)[A-Za-z0-9_]*\}?|~\/\.ssh(?:\/|\b)|(?:^|[\s"'`=|])\.env(?:\b|$)|\bid_(?:rsa|ed25519|ecdsa)\b)/i;
 
 const exfiltrationInstruction = defineRule({

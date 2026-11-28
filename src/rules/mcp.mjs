@@ -16,9 +16,11 @@ import {
   isPlaceholderSecret,
   isSecretishName,
   looksLikePathOrEndpoint,
+  safeEvidenceLabel,
   tryParseJson,
 } from './helpers.mjs';
 import { getEntries, getMember, stringValue } from '../json-pos.mjs';
+import { analyzeMcpServer, buildMcpToxicGraph, filesystemServerArgumentScope } from './mcp-graph.mjs';
 
 const DOCS = 'docs/rules.md#';
 
@@ -27,20 +29,16 @@ function isTemplated(value) {
 }
 
 function serverName(server) {
-  return server.name;
+  return safeEvidenceLabel(server.name, 48);
 }
 
-function sanitizeForMessage(value, limit = 48) {
-  const flattened = String(value).replace(/[\r\n\t]/g, ' ');
-  return flattened.length > limit ? `${flattened.slice(0, limit)}...` : flattened;
-}
 
-function isLoopback(hostname) {
+export function isLoopback(hostname) {
   const host = hostname.replace(/^\[|\]$/g, '').toLowerCase();
   return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '0.0.0.0';
 }
 
-function collectInsecureUrls(text) {
+export function collectInsecureUrls(text) {
   const urls = [];
   const regex = /\bhttps?:\/\/[^\s"'`<>\\]+/gi;
   let match = regex.exec(text);
@@ -51,7 +49,7 @@ function collectInsecureUrls(text) {
   return urls;
 }
 
-function packageNameOf(spec) {
+export function packageNameOf(spec) {
   if (spec.startsWith('@')) {
     const slash = spec.indexOf('/');
     const at = spec.indexOf('@', 1);
@@ -62,7 +60,7 @@ function packageNameOf(spec) {
   return at === -1 ? spec : spec.slice(0, at);
 }
 
-function isPinnedPackageSpec(spec) {
+export function isPinnedPackageSpec(spec) {
   const trimmed = String(spec).trim();
   if (trimmed.length === 0) return true;
   if (/^(?:https?:|git\+|file:|\.{1,2}\/|\/)/i.test(trimmed)) return true;
@@ -82,7 +80,7 @@ function isPinnedPackageSpec(spec) {
   return !/^(?:latest|next|beta|canary|nightly|\*)$/i.test(version);
 }
 
-function findNpxPackage(args) {
+export function findNpxPackage(args) {
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg.value === null) continue;
@@ -275,7 +273,7 @@ const shellMetacharacters = defineRule({
   },
 });
 
-function metacharacterLabels(value) {
+export function metacharacterLabels(value) {
   const labels = [];
   if (/;/.test(value)) labels.push('";"');
   if (/&&/.test(value)) labels.push('"&&"');
@@ -304,13 +302,14 @@ const broadFilesystemRoot = defineRule({
 
     const findings = [];
     for (const server of getMcpServers(parsed.root)) {
-      const argsEntry = getMember(server.node, 'args');
-      for (const arg of arrayStrings(argsEntry === null ? null : argsEntry.value)) {
+      const scope = filesystemServerArgumentScope(server, { positionalFallback: true });
+      if (scope === null) continue;
+      for (const arg of scope.args) {
         if (arg.value === null || !isBroadRootArgument(arg.value)) continue;
         findings.push({
           line: arg.node.line,
           column: arg.node.column,
-          message: `MCP server "${serverName(server)}" is given the broad root "${sanitizeForMessage(arg.value, 24)}". Restrict it to a project subdirectory.`,
+          message: `MCP server "${serverName(server)}" is given the broad root "${safeEvidenceLabel(arg.value, 24)}". Restrict it to a project subdirectory.`,
         });
       }
     }
@@ -320,7 +319,7 @@ const broadFilesystemRoot = defineRule({
 
 const BROAD_ROOT = /^(?:\/|\/\*{1,2}|~[\\/]?\*{0,2}|[A-Za-z]:[\\/]?\*?|[\\/]{2,})$/;
 
-function isBroadRootArgument(value) {
+export function isBroadRootArgument(value) {
   const trimmed = value.trim();
   if (BROAD_ROOT.test(trimmed)) return true;
   const equals = trimmed.indexOf('=');
@@ -388,6 +387,54 @@ const insecureRemoteUrl = defineRule({
   },
 });
 
+const crossServerToxicFlow = defineRule({
+  id: 'mcp/cross-server-toxic-flow',
+  title: 'External content MCP server shares a client with an unmitigated privileged server',
+  category: 'mcp',
+  severity: 'error',
+  cwe: 'CWE-668',
+  owasp: ['LLM01:2023 Prompt Injection', 'A05:2021-Security Misconfiguration'],
+  docsUrl: DOCS + 'mcpcross-server-toxic-flow',
+  rationale:
+    'A fetch, browser or search server can ingest attacker controlled text. When the same MCP client also exposes write-capable filesystem, shell or git tools without read-only or sandbox mitigation, prompt content can cross from untrusted input into a privileged tool boundary.',
+  fix: 'Isolate external content servers from privileged servers, or make privileged filesystem and git servers read-only and shell servers sandboxed before using them together.',
+  match: isMcpConfigFile,
+  check(ctx) {
+    const parsed = tryParseJson(ctx.text);
+    if (!parsed.ok) return [];
+    const graph = buildMcpToxicGraph(parsed.root);
+    for (const diagnostic of graph.diagnostics ?? []) ctx.diagnostic?.(diagnostic.code, diagnostic.message);
+    return graph.groups.map((group) => {
+      const sinkNames = group.sinks.map((sink) => `"${serverName(sink.server)}"`).join(', ');
+      const sinkConfidence = [...new Set(group.sinks.map((sink) => sink.confidence ?? sink.evidence.confidence ?? 'label'))].join(', ');
+      const related = [
+        {
+          file: ctx.path,
+          line: group.sourceEvidence.line,
+          column: group.sourceEvidence.column,
+          message: `external content source server "${serverName(group.source)}" evidence (${group.sourceConfidence} confidence inference)`,
+          kind: 'mcp/external-source',
+        },
+      ];
+      for (const sink of group.sinks) {
+        related.push({
+          file: ctx.path,
+          line: sink.evidence.line,
+          column: sink.evidence.column,
+          message: `unmitigated privileged server "${serverName(sink.server)}" evidence (${sink.confidence ?? sink.evidence.confidence ?? 'label'} confidence inference)`,
+          kind: 'mcp/privileged-sink',
+        });
+      }
+      return {
+        line: group.source.line,
+        column: group.source.column,
+        message: `MCP server "${serverName(group.source)}" can ingest untrusted external content and shares this client configuration with privileged server(s) ${sinkNames} that have no verified server-enforced mitigation (source inference ${group.sourceConfidence}; sink inference ${sinkConfidence})${group.omittedSinks > 0 ? `; ${group.omittedSinks} additional sink evidence entries omitted after caps` : ''}. Isolate the privileged tools or verify enforced read-only or sandbox settings before using them with external content.`,
+        related,
+      };
+    });
+  },
+});
+
 const invalidConfig = defineRule({
   id: 'mcp/invalid-config',
   title: 'MCP configuration is not valid JSON',
@@ -417,5 +464,6 @@ export const mcpRules = Object.freeze([
   shellMetacharacters,
   broadFilesystemRoot,
   insecureRemoteUrl,
+  crossServerToxicFlow,
   invalidConfig,
 ]);

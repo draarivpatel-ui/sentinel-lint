@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import Ajv from 'ajv';
+import addFormats from 'ajv-formats';
 import { RULE_COUNT } from '../src/rules/index.mjs';
 import { REPORTER_NAMES, formatReport } from '../src/reporters/index.mjs';
 import {
@@ -206,4 +209,81 @@ test('terminal output neutralizes control characters from scanned content', () =
   assert.equal(text.includes('\u0007'), false);
   assert.equal(text.includes('\u000d'), false);
   assert.match(text, /evil/);
+});
+
+test('json reporter emits normalized related evidence without changing report version', () => {
+  const result = makeResult({
+    findings: [
+      makeFinding({
+        related: [
+          {
+            file: 'src/app.js',
+            line: 2,
+            column: 4,
+            message: 'supporting evidence',
+            kind: 'repo/evidence',
+          },
+        ],
+      }),
+    ],
+  });
+  const parsed = JSON.parse(formatJson(result));
+  assert.equal(parsed.reportVersion, JSON_REPORT_VERSION);
+  assert.equal(parsed.findings[0].related.length, 1);
+  assert.equal(parsed.findings[0].related[0].kind, 'repo/evidence');
+});
+
+test('sarif reporter emits official relatedLocations', () => {
+  const result = makeResult({
+    findings: [
+      makeFinding({
+        related: [
+          {
+            file: 'src/app.js',
+            line: 2,
+            column: 4,
+            endLine: 2,
+            endColumn: 9,
+            message: 'supporting evidence',
+            kind: 'repo/evidence',
+          },
+        ],
+      }),
+    ],
+  });
+  const sarif = JSON.parse(formatSarif(result));
+  const related = sarif.runs[0].results[0].relatedLocations;
+  assert.equal(related.length, 1);
+  assert.equal(related[0].id, 1);
+  assert.equal(Number.isInteger(related[0].id), true);
+  assert.ok(related[0].id >= 0);
+  assert.equal(related[0].physicalLocation.artifactLocation.uri, 'src/app.js');
+  assert.equal(related[0].physicalLocation.region.startLine, 2);
+  assert.equal(related[0].message.text, 'supporting evidence');
+  assert.equal(related[0].properties.kind, 'repo/evidence');
+});
+
+test('generated SARIF validates against the official 2.1.0 schema', async () => {
+  const schema = JSON.parse(await readFile(new URL('../schemas/sarif-2.1.0.json', import.meta.url), 'utf8'));
+  const ajv = new Ajv({ strict: false, allErrors: true });
+  addFormats(ajv);
+  const validate = ajv.compile(schema);
+  const sarif = JSON.parse(formatSarif(makeResult({
+    findings: [
+      makeFinding({
+        related: [
+          { file: 'src/first file.js', line: 2, column: 4, message: 'first evidence', kind: 'repo/evidence' },
+          { file: 'src/second.js', line: 3, column: 1, endLine: 3, endColumn: 8, message: 'second evidence', kind: 'repo/evidence' },
+        ],
+      }),
+    ],
+  })));
+  const valid = validate(sarif);
+  assert.equal(valid, true, JSON.stringify(validate.errors));
+  assert.deepEqual(sarif.runs[0].results[0].relatedLocations.map((entry) => entry.id), [1, 2]);
+});
+
+test('sarif reporter omits relatedLocations when a finding has none', () => {
+  const sarif = JSON.parse(formatSarif(makeResult()));
+  assert.equal('relatedLocations' in sarif.runs[0].results[0], false);
 });

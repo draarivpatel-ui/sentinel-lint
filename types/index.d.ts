@@ -1,5 +1,5 @@
 /**
- * Type definitions for sentinel-lint 0.3.0.
+ * Type definitions for sentinel-lint 0.4.0.
  *
  * The package ships no JavaScript build step, so these declarations are the
  * contract for editor and TypeScript consumers. They are hand maintained and
@@ -30,6 +30,18 @@ export interface ScannedFile {
   text: string;
 }
 
+export interface FindingRelatedLocation {
+  file: string;
+  line: number;
+  column: number;
+  message: string;
+  endLine?: number;
+  endColumn?: number;
+  kind?: string;
+}
+
+export type RelatedEvidence = FindingRelatedLocation;
+
 export interface Finding {
   ruleId: string;
   title: string;
@@ -44,6 +56,7 @@ export interface Finding {
   message: string;
   endLine?: number;
   endColumn?: number;
+  related?: FindingRelatedLocation[];
 }
 
 export interface PartialFinding {
@@ -53,6 +66,7 @@ export interface PartialFinding {
   endLine?: number;
   endColumn?: number;
   message?: string;
+  related?: FindingRelatedLocation[];
 }
 
 export type ReportArgument =
@@ -71,6 +85,7 @@ export interface FileRuleContext {
   paths: string[];
   read(filePath: string): string | null;
   report: (...args: ReportArgument) => void;
+  diagnostic(code: string, message: string): void;
 }
 
 export interface RepoRuleContext {
@@ -85,6 +100,7 @@ export interface RepoRuleContext {
   paths: string[];
   read(filePath: string): string | null;
   report: (...args: ReportArgument) => void;
+  diagnostic(code: string, message: string): void;
 }
 
 export type RuleContext = FileRuleContext | RepoRuleContext;
@@ -232,6 +248,40 @@ export interface IgnoreMap {
   lineMap: Map<number, IgnoreStore>;
   isFileIgnored(ruleId?: string): boolean;
   isSuppressed(line: number, ruleId: string): boolean;
+}
+
+export interface SarifLocation {
+  id?: number;
+  physicalLocation: {
+    artifactLocation: { uri: string; uriBaseId?: string };
+    region?: {
+      startLine?: number;
+      startColumn?: number;
+      endLine?: number;
+      endColumn?: number;
+    };
+  };
+  message?: { text: string };
+  properties?: Record<string, unknown>;
+}
+
+export interface SarifResult {
+  ruleId: string;
+  level: 'error' | 'warning' | 'note';
+  message: { text: string };
+  locations: SarifLocation[];
+  partialFingerprints: Record<string, string>;
+  properties?: Record<string, unknown>;
+  relatedLocations?: SarifLocation[];
+}
+
+export interface SarifLog {
+  version: '2.1.0';
+  $schema: string;
+  runs: {
+    tool: { driver: Record<string, unknown> };
+    results: SarifResult[];
+  }[];
 }
 
 export interface TerminalOptions {

@@ -36,6 +36,29 @@ The engine reads workflow YAML line by line. That is deliberate: a partially
 malformed workflow is common in the wild and a line reader still finds the
 dangerous line instead of rejecting the whole file.
 
+## actions/expression-dataflow
+
+- Severity: error
+- CWE: CWE-94
+- Files: workflow files and composite action metadata
+
+Tracks only one bounded dataflow shape: an untrusted GitHub expression assigned
+in a step `env:` mapping and then used in the same step's POSIX-like `run:`
+script. Safe double-quoted `"$NAME"` data uses are accepted. Unquoted expansion,
+command-position use, `eval`, `source` and shell `-c` consumers are reported,
+including simple copies such as `COPY="$TAINTED"`.
+
+The rule is deliberately deterministic and intra-step. It does not model job or
+workflow env propagation, step or job outputs, matrix, artifact or cache
+handoff, composite input propagation, PowerShell or cmd parsing, the full shell
+grammar or control flow, command output, or cross-step file dataflow. Direct
+untrusted `${{ ... }}` interpolation in `run:` remains owned by
+`actions/script-injection` and is not double-counted here.
+
+Related evidence identifies the env assignment, the first copy assignment when
+one is present, and up to four unsafe shell uses. Additional uses are omitted
+by the evidence cap and counted in the finding message.
+
 ## actions/unpinned-action
 
 - Severity: warning
@@ -359,6 +382,45 @@ so write access is effectively host root. A target path that happens to be
 `/var/run/docker.sock` without the host socket as source is not enough for a
 finding.
 
+## mcp/cross-server-toxic-flow
+
+- Severity: error
+- CWE: CWE-668
+- Files: MCP manifests
+
+Builds an offline capability graph inside one MCP manifest. Fetch, browser and
+search-like servers are treated as untrusted external content sources.
+Filesystem, shell and git-like servers are privileged sinks. A finding is
+reported when a source shares the same manifest with a sink that has no
+effective read-only or sandbox mitigation.
+
+The graph boundary is exactly the manifest being scanned. Servers in separate
+MCP files do not form an edge in this version, and a single server that both
+retrieves external content and writes is outside the multi-server model.
+Identity inference is boundary-aware and deterministic: declared server keys,
+launch commands, package specifiers, remote URL host and path components and
+explicit tool names are tokenized without network access or package
+resolution. Stronger launch identity outranks URL and label inference, and the
+reported finding states the source and sink inference level. `digitalocean` is
+not `git`, and `webmail` is not automatically `web`.
+
+Mitigation is accepted only when the recognized server or launcher semantics
+show server-enforced behavior and the setting is forwarded to the launched
+server rather than consumed by the launcher. For example, the official
+filesystem server honors `--read-only`, selected git servers honor
+`GIT_READ_ONLY`, and selected shell servers honor their documented sandbox
+option or environment variable. Unknown flags, generic `READ_ONLY` fields,
+missing values, unrecognized values and conflicting true and false declarations
+are unverified and do not suppress a sink. Sandbox
+evidence mitigates shell sinks only; it does not prove that filesystem or git
+writes are impossible. Read-only mitigation is therefore a conservative
+inference from server-specific configuration, not a runtime proof.
+
+One finding is emitted per source server. Sink evidence is capped per result
+and per manifest, and omitted sink counts are reported. Labels are sanitized,
+redacted and capped before use. Headers, cookies, environment values, query
+strings and credential-shaped text are not copied into evidence.
+
 ## mcp/plaintext-secret
 
 - Severity: critical
@@ -437,6 +499,44 @@ HTTP is normal and does not cross a network.
 Reports a manifest that is not valid JSON after comments and trailing commas
 are accepted. The failure mode this prevents is subtle: a client and a scanner
 can disagree about a file, and the scanner silently reports nothing.
+
+## chain/ci-to-agent-escalation
+
+- Severity: critical
+- CWE: CWE-829
+- Scope: repository
+
+Correlates high-confidence evidence across repository workflow files, AI-agent
+instruction files and MCP manifests. It reports a bounded set of combinations:
+privileged workflow evidence with agent control or evasion evidence, privileged
+workflow evidence with MCP credential, privilege or supply-chain evidence,
+unpinned third-party workflow evidence with agent control or evasion evidence,
+and unpinned third-party workflow evidence with MCP credential or privilege
+evidence.
+
+The rule does not fire merely because a workflow coexists with a benign
+`CLAUDE.md` or a benign pinned MCP configuration. Hidden Unicode alone is not
+agent control evidence. MCP transport weakness alone does not satisfy the
+matrix. Messages describe a combined trust boundary and do not claim proof of
+exploitation.
+
+This is a repository-scope rule and is skipped for a single-file scan because
+cross-surface correlation requires repository context. Workflow evidence uses
+the same write-all, pull request target and unpinned-action decisions as the
+individual workflow rules, including lockfile exemptions. Agent evidence covers
+remote shell or downloader pipes, security suppression or evasion and
+credential, `.env` or SSH-key exfiltration instructions. MCP evidence covers
+plaintext credentials, unpinned npx packages, shell metacharacters, broad
+filesystem roots and insecure remote URLs.
+
+At most one finding is emitted per workflow file and chain kind. The primary
+location is the highest-risk workflow evidence, and SARIF `relatedLocations`
+contains workflow evidence followed by ASCII sorted surface evidence. Evidence
+is capped per result and per scan. Chain evidence reserves room for workflow
+and matching surface locations before either side may use the remaining space,
+and capped chain findings state how many entries were omitted. Secret values, token text, query strings and
+attacker-controlled payloads are redacted or omitted rather than copied into
+messages or evidence.
 
 ## repo/hardcoded-token
 
