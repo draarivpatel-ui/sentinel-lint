@@ -337,10 +337,88 @@ const missingSecurityPolicy = defineRule({
   },
 });
 
+// Identify empty values, common placeholders and environment variable
+// references to avoid false positives when scanning dotenv files.
+function isDotenvPlaceholder(rawValue) {
+  let value = rawValue.trim();
+  const quoted = value.match(/^(?:"([^"]*)"|'([^']*)')\s*(?:#.*)?$/);
+
+  if (quoted) {
+    value = (quoted[1] ?? quoted[2]).trim();
+  } else if (!value.startsWith('"') && !value.startsWith("'")) {
+    value = value.split('#', 1)[0].trim();
+  }
+
+  if (value === '') return true;
+  if (/^(?:example|changeme)$/i.test(value)) return true;
+  if (/^<[^<>]+>$/.test(value)) return true;
+  if (/^\$(?:\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)$/.test(value)) {
+    return true;
+  }
+
+  return false;
+}
+
+// Detect dotenv files containing non-empty, non-placeholder values.
+// Report only the first matching assignment per file without exposing
+// potentially sensitive values in the finding message.
+const committedDotenv = defineRule({
+  id: 'repo/committed-dotenv',
+  title: 'Repository contains a dotenv file with potential secrets',
+  category: 'repo',
+  severity: 'critical',
+  cwe: 'CWE-538',
+  docsUrl: DOCS + 'repocommitted-dotenv',
+  rationale:
+    'Dotenv files can contain credentials, API keys and other sensitive configuration. Committing these files can expose secrets through repository history.',
+  fix: 'Remove the dotenv file from version control, add it to .gitignore, rotate any exposed credentials and use a template with placeholder values instead.',
+  scope: 'repo',
+  check(ctx) {
+    const findings = [];
+
+    for (const filePath of ctx.paths) {
+      const fileName = filePath.split('/').pop();
+
+      const isDotenv =
+        fileName === '.env.local' ||
+        fileName === '.env.production' ||
+        fileName.endsWith('.env');
+
+      if (!isDotenv) continue;
+
+      const text = ctx.read(filePath);
+      if (text === null) continue;
+
+      const lines = text.split(/\r?\n/);
+
+      for (let index = 0; index < lines.length; index += 1) {
+        const match = lines[index].match(
+          /^\s*(?:export\s+)?[A-Za-z_][A-Za-z0-9_]*\s*=(.*)$/
+        );
+
+        if (!match || isDotenvPlaceholder(match[1])) continue;
+
+        findings.push({
+          file: filePath,
+          line: index + 1,
+          column: 1,
+          message:
+            'Dotenv file contains a non-placeholder value. Remove it from version control and rotate any exposed credentials.',
+        });
+
+        break;
+      }
+    }
+
+    return findings;
+  },
+});
+
 export const repoRules = Object.freeze([
   hardcodedToken,
   dangerousEval,
   dangerousHtmlSink,
   childProcessInjection,
   missingSecurityPolicy,
+  committedDotenv,
 ]);

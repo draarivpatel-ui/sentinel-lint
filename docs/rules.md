@@ -602,6 +602,26 @@ Reports a repository with no `SECURITY.md` at the root, in `.github/` or in
 somewhere useful. Without a policy, reporters often publish reproduction steps
 in a public issue before a fix exists.
 
+## repo/committed-dotenv
+
+- Severity: critical
+- CWE: CWE-538
+- Files: repository scope
+
+Reports dotenv files containing non-empty, non-placeholder values.
+Matches `.env`, `.env.local`, `.env.production` and `*.env` files
+throughout the scanned repository.
+
+Empty values, environment variable references and obvious placeholders
+such as `example`, `changeme` and `<token>` are ignored.
+
+Only the first non-placeholder assignment in each file is reported.
+Potentially sensitive values are not included in finding messages.
+
+Remove sensitive dotenv files from version control, add them to
+`.gitignore`, rotate exposed credentials and commit a template file
+with placeholder values instead.
+
 ## Adding a rule
 
 See [CONTRIBUTING.md](../CONTRIBUTING.md) for the contract and
