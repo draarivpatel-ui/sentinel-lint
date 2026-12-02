@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { performance } from 'node:perf_hooks';
 import { buildIgnoreMap, hasIgnoreMarkers } from '../src/ignore.mjs';
 
 test('ignore-next-line suppresses every rule on the next line', () => {
@@ -77,4 +78,12 @@ test('unrelated comments do not suppress anything', () => {
   const map = buildIgnoreMap('// just a note\nconst x = 1;\n');
   assert.equal(map.isSuppressed(2, 'repo/dangerous-eval'), false);
   assert.equal(map.isFileIgnored(), false);
+});
+
+test('long non-rule text after a marker is scanned quickly', () => {
+  const text = '// sentinel-ignore-next-line ' + 'a'.repeat(50000) + '\n';
+  const started = performance.now();
+  buildIgnoreMap(text);
+  const elapsed = performance.now() - started;
+  assert.ok(elapsed < 1000, `ignore scan took ${elapsed.toFixed(0)} ms`);
 });

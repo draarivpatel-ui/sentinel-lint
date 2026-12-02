@@ -14,7 +14,14 @@
  */
 
 const MARKER_PATTERN = /sentinel-ignore-(next-line|line|file)\b([^\r\n]*?)(?=sentinel-ignore-|[\r\n]|$)/g;
-const RULE_ID_PATTERN = /[a-z][a-z0-9-]*\/[a-z][a-z0-9-]*/g;
+
+function isLowerAscii(code) {
+  return code >= 97 && code <= 122;
+}
+
+function isRuleIdCharacter(code) {
+  return isLowerAscii(code) || (code >= 48 && code <= 57) || code === 45;
+}
 
 function addSuppression(store, ruleIds) {
   if (ruleIds.length === 0) {
@@ -25,8 +32,33 @@ function addSuppression(store, ruleIds) {
 }
 
 function ruleIdsFrom(rest) {
-  const withoutReason = rest.split('--')[0];
-  return withoutReason.match(RULE_ID_PATTERN) ?? [];
+  const text = rest.split('--')[0];
+  const ruleIds = [];
+  let index = 0;
+  while (index < text.length) {
+    while (index < text.length && !isLowerAscii(text.charCodeAt(index))) index += 1;
+    if (index >= text.length) break;
+
+    const start = index;
+    let cursor = index + 1;
+    while (cursor < text.length && isRuleIdCharacter(text.charCodeAt(cursor))) cursor += 1;
+    if (text[cursor] !== '/') {
+      index = cursor;
+      continue;
+    }
+
+    const afterSlash = cursor + 1;
+    if (afterSlash >= text.length || !isLowerAscii(text.charCodeAt(afterSlash))) {
+      index = afterSlash;
+      continue;
+    }
+
+    let end = afterSlash + 1;
+    while (end < text.length && isRuleIdCharacter(text.charCodeAt(end))) end += 1;
+    ruleIds.push(text.slice(start, end));
+    index = end;
+  }
+  return ruleIds;
 }
 
 /**
