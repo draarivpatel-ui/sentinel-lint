@@ -143,3 +143,190 @@ test('repo findings carry remediation metadata', async (t) => {
   assert.equal(typeof finding.fix, 'string');
   assert.equal(finding.title, 'Code uses a dynamic code execution sink');
 });
+
+test('repo/committed-dotenv flags a dotenv file with a non-placeholder value', async (t) => {
+  const result = await scanTree(t, {
+    '.env': '# Configuration\nAPI_KEY=synthetic-secret-123\n',
+  });
+
+  const findings = byRule(result, 'repo/committed-dotenv');
+
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].file, '.env');
+  assert.equal(findings[0].line, 2);
+  assert.equal(findings[0].severity, 'warning');
+  assert.equal(findings[0].cwe, 'CWE-538');
+  assert.match(findings[0].message, /non-placeholder value/);
+});
+
+test('repo/committed-dotenv flags supported dotenv filenames', async (t) => {
+  const result = await scanTree(t, {
+    '.env.local': 'API_KEY=synthetic-key-123\n',
+    '.env.production': 'PASSWORD=synthetic-password-123\n',
+    '.env.development': 'API_KEY=synthetic-key-123\n',
+    '.env.test': 'API_KEY=synthetic-key-123\n',
+    '.env.staging': 'API_KEY=synthetic-key-123\n',
+    '.env.production.local': 'API_KEY=synthetic-key-123\n',
+    'config/production.env': 'SECRET=synthetic-secret-123\n',
+  });
+
+  const findings = byRule(result, 'repo/committed-dotenv');
+
+  assert.equal(findings.length, 7);
+  assert.deepEqual(
+    findings.map((finding) => finding.file).sort(),
+    [
+      '.env.development',
+      '.env.local',
+      '.env.production',
+      '.env.production.local',
+      '.env.staging',
+      '.env.test',
+      'config/production.env',
+    ]
+  );
+});
+
+test('repo/committed-dotenv ignores placeholders in dotenv templates', async (t) => {
+  const result = await scanTree(t, {
+    '.env.example': 'API_KEY=your-api-key-here\n',
+    '.env.sample': 'PASSWORD=sample-password\n',
+    'example.env': 'TOKEN=your-token-here\n',
+    'sample.env': 'SECRET=example-secret\n',
+  });
+
+  assert.equal(byRule(result, 'repo/committed-dotenv').length, 0);
+});
+
+test('repo/committed-dotenv flags non-placeholder values in dotenv templates', async (t) => {
+  const result = await scanTree(t, {
+    '.env.example': 'API_KEY=synthetic-key-123\n',
+    '.env.sample': 'PASSWORD=synthetic-password-123\n',
+    'example.env': 'TOKEN=synthetic-token-123\n',
+    'sample.env': 'SECRET=synthetic-secret-123\n',
+  });
+
+  const findings = byRule(result, 'repo/committed-dotenv');
+
+  assert.equal(findings.length, 4);
+  assert.ok(findings.every((finding) => finding.severity === 'warning'));
+});
+
+test('repo/committed-dotenv ignores empty values', async (t) => {
+  const result = await scanTree(t, {
+    '.env': 'API_KEY=\nPASSWORD=   \nSECRET=""\nTOKEN=\'\'\n',
+  });
+
+  assert.equal(byRule(result, 'repo/committed-dotenv').length, 0);
+});
+
+test('repo/committed-dotenv ignores obvious placeholder values', async (t) => {
+  const result = await scanTree(t, {
+    'template.env': [
+      'API_KEY=example',
+      'PASSWORD=changeme',
+      'TOKEN=<token>',
+      'SECRET="changeme"',
+      'DATABASE_URL=${DATABASE_URL}',
+      'ACCESS_KEY=$ACCESS_KEY',
+    ].join('\n'),
+  });
+
+  assert.equal(byRule(result, 'repo/committed-dotenv').length, 0);
+});
+
+test('repo/committed-dotenv reports only the first non-placeholder assignment', async (t) => {
+  const result = await scanTree(t, {
+    '.env': [
+      '# Configuration',
+      'API_KEY=changeme',
+      'PASSWORD=synthetic-password-123',
+      'SECRET=synthetic-secret-456',
+    ].join('\n'),
+  });
+
+  const findings = byRule(result, 'repo/committed-dotenv');
+
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].line, 3);
+});
+
+test('repo/committed-dotenv ignores commented assignments', async (t) => {
+  const result = await scanTree(t, {
+    '.env': '# API_KEY=synthetic-secret-123\nAPI_KEY=\n',
+  });
+
+  assert.equal(byRule(result, 'repo/committed-dotenv').length, 0);
+});
+
+test('repo/committed-dotenv does not expose values in finding messages', async (t) => {
+  const result = await scanTree(t, {
+    '.env': 'API_KEY=synthetic-secret-123\n',
+  });
+
+  const findings = byRule(result, 'repo/committed-dotenv');
+
+  assert.equal(findings.length, 1);
+  assert.ok(!findings[0].message.includes('synthetic-secret-123'));
+});
+
+test('repo/committed-dotenv reports ordinary configuration as warning', async (t) => {
+  const result = await scanTree(t, {
+    '.env': [
+      'PORT=3000',
+      'NODE_ENV=production',
+      'PUBLIC_URL=https://example.com',
+    ].join('\n'),
+  });
+
+  const findings = byRule(result, 'repo/committed-dotenv');
+
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].severity, 'warning');
+  assert.equal(findings[0].line, 1);
+});
+
+test('repo/committed-dotenv ignores placeholders followed by inline comments', async (t) => {
+  const result = await scanTree(t, {
+    '.env': [
+      'API_KEY=changeme # Replace before deployment',
+      'PASSWORD="sample-password" # Example password',
+      "TOKEN='your-token-here' # Example token",
+      'SECRET= # Intentionally empty',
+    ].join('\n'),
+  });
+
+  assert.equal(byRule(result, 'repo/committed-dotenv').length, 0);
+});
+
+test('repo/committed-dotenv scans test and fixture directories', async (t) => {
+  const result = await scanTree(t, {
+    'test/.env': 'API_KEY=synthetic-key-123\n',
+    'fixtures/.env': 'PASSWORD=synthetic-password-123\n',
+  });
+
+  const findings = byRule(result, 'repo/committed-dotenv');
+
+  assert.equal(findings.length, 2);
+});
+
+test('repo/committed-dotenv ignores unrelated filenames', async (t) => {
+  const result = await scanTree(t, {
+    'environment.txt': 'API_KEY=synthetic-key-123\n',
+    'env.json': 'PASSWORD=synthetic-password-123\n',
+    'config.envrc': 'SECRET=synthetic-secret-123\n',
+  });
+
+  assert.equal(byRule(result, 'repo/committed-dotenv').length, 0);
+});
+
+test('repo/committed-dotenv respects rule-specific file suppression', async (t) => {
+  const result = await scanTree(t, {
+    'fixtures/.env': [
+      '# sentinel-ignore-file repo/committed-dotenv -- intentional synthetic fixture',
+      'API_KEY=synthetic-key-123',
+    ].join('\n'),
+  });
+
+  assert.equal(byRule(result, 'repo/committed-dotenv').length, 0);
+});

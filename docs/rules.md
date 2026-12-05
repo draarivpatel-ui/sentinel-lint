@@ -602,6 +602,42 @@ Reports a repository with no `SECURITY.md` at the root, in `.github/` or in
 somewhere useful. Without a policy, reporters often publish reproduction steps
 in a public issue before a fix exists.
 
+## repo/committed-dotenv
+
+- Severity: warning
+- CWE: CWE-538
+- Files: `.env`, `.env.*` and filenames ending in `.env`
+
+Flags dotenv files containing non-empty, non-placeholder values that may
+expose sensitive configuration. Non-placeholder values are not necessarily
+credentials, so the rule reports a warning.
+
+Example and sample files are also scanned. Empty values, obvious placeholders
+and standalone environment variable references are ignored. Only the first
+non-placeholder assignment per file is reported, without exposing its value.
+
+```dotenv
+# finding
+API_KEY=synthetic-secret-123
+
+# safe
+API_KEY=your-api-key-here
+PASSWORD=sample-password
+TOKEN=changeme
+```
+
+Review committed dotenv values, move sensitive configuration to a secret
+manager or runtime environment variables, and rotate any exposed credentials.
+
+Test and fixture directories are not automatically excluded. For intentional
+fixtures containing synthetic values, use a rule-specific file suppression
+with a documented reason.
+
+```dotenv
+# sentinel-ignore-file repo/committed-dotenv -- intentional synthetic test fixture
+API_KEY=synthetic-secret-123
+```
+
 ## Adding a rule
 
 See [CONTRIBUTING.md](../CONTRIBUTING.md) for the contract and
