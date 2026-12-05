@@ -5,7 +5,7 @@
 A plugin-first, zero-dependency security policy linter for repositories, GitHub
 Actions workflows, MCP configurations, AI agent instruction files and container
 builds. It ships **32 security rules**, a stable rule API, three reporters
-(terminal, JSON and SARIF 2.1.0) and **846 tests** that run on the Node.js
+(terminal, JSON and SARIF 2.1.0) and **852 tests** that run on the Node.js
 built in test runner after installing development-only test dependencies.
 
 ```
@@ -186,7 +186,7 @@ All 32 rules are ordinary plugins. There is no privileged path in the engine.
 | `repo/dangerous-html-sink` | error | `innerHTML`, `document.write`, `dangerouslySetInnerHTML` |
 | `repo/child-process-injection` | error | `exec` command built from interpolated data |
 | `repo/missing-security-policy` | warning | No `SECURITY.md` disclosure policy |
-| `repo/committed-dotenv` | critical | Dotenv file containing non-placeholder values |
+| `repo/committed-dotenv` | warning | Dotenv file containing non-placeholder values |
 
 Rule details, examples and remediation live in [docs/rules.md](docs/rules.md).
 
@@ -315,7 +315,7 @@ Human-readable release notes live in [CHANGELOG.md](CHANGELOG.md). The release p
 
 ```bash
 npm ci            # install development-only test dependencies
-npm test          # 838 tests
+npm test          # 852 tests
 npm run self-scan # self scan
 npm run test:fuzz # fast-check property tests
 ```

@@ -604,23 +604,39 @@ in a public issue before a fix exists.
 
 ## repo/committed-dotenv
 
-- Severity: critical
+- Severity: warning
 - CWE: CWE-538
-- Files: repository scope
+- Files: `.env`, `.env.*` and filenames ending in `.env`
 
-Reports dotenv files containing non-empty, non-placeholder values.
-Matches `.env`, `.env.local`, `.env.production` and `*.env` files
-throughout the scanned repository.
+Flags dotenv files containing non-empty, non-placeholder values that may
+expose sensitive configuration. Non-placeholder values are not necessarily
+credentials, so the rule reports a warning.
 
-Empty values, environment variable references and obvious placeholders
-such as `example`, `changeme` and `<token>` are ignored.
+Example and sample files are also scanned. Empty values, obvious placeholders
+and standalone environment variable references are ignored. Only the first
+non-placeholder assignment per file is reported, without exposing its value.
 
-Only the first non-placeholder assignment in each file is reported.
-Potentially sensitive values are not included in finding messages.
+```dotenv
+# finding
+API_KEY=synthetic-secret-123
 
-Remove sensitive dotenv files from version control, add them to
-`.gitignore`, rotate exposed credentials and commit a template file
-with placeholder values instead.
+# safe
+API_KEY=your-api-key-here
+PASSWORD=sample-password
+TOKEN=changeme
+```
+
+Review committed dotenv values, move sensitive configuration to a secret
+manager or runtime environment variables, and rotate any exposed credentials.
+
+Test and fixture directories are not automatically excluded. For intentional
+fixtures containing synthetic values, use a rule-specific file suppression
+with a documented reason.
+
+```dotenv
+# sentinel-ignore-file repo/committed-dotenv -- intentional synthetic test fixture
+API_KEY=synthetic-secret-123
+```
 
 ## Adding a rule
 

@@ -350,7 +350,9 @@ function isDotenvPlaceholder(rawValue) {
   }
 
   if (value === '') return true;
-  if (/^(?:example|changeme)$/i.test(value)) return true;
+  if (/^(?:example|sample|placeholder|changeme|change-me|replace-me)$/i.test(value)) return true;
+  if (/^your[-_](?:api[-_]key|password|secret|token|access[-_]key|key)(?:[-_]here)?$/i.test(value)) return true;
+  if (/^(?:example|sample|dummy|placeholder)[-_](?:api[-_]key|password|secret|token|access[-_]key|key)$/i.test(value)) return true;
   if (/^<[^<>]+>$/.test(value)) return true;
   if (/^\$(?:\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)$/.test(value)) {
     return true;
@@ -364,14 +366,14 @@ function isDotenvPlaceholder(rawValue) {
 // potentially sensitive values in the finding message.
 const committedDotenv = defineRule({
   id: 'repo/committed-dotenv',
-  title: 'Repository contains a dotenv file with potential secrets',
+  title: 'Repository contains a dotenv file with non-placeholder values',
   category: 'repo',
-  severity: 'critical',
+  severity: 'warning',
   cwe: 'CWE-538',
   docsUrl: DOCS + 'repocommitted-dotenv',
   rationale:
     'Dotenv files can contain credentials, API keys and other sensitive configuration. Committing these files can expose secrets through repository history.',
-  fix: 'Remove the dotenv file from version control, add it to .gitignore, rotate any exposed credentials and use a template with placeholder values instead.',
+  fix: 'Review committed dotenv values, move sensitive configuration to environment variables or a secret manager, and rotate any exposed credentials. Use placeholder values in templates.',
   scope: 'repo',
   check(ctx) {
     const findings = [];
@@ -380,8 +382,7 @@ const committedDotenv = defineRule({
       const fileName = filePath.split('/').pop();
 
       const isDotenv =
-        fileName === '.env.local' ||
-        fileName === '.env.production' ||
+        /^\.env(?:\.[A-Za-z0-9_-]+)*$/.test(fileName) ||
         fileName.endsWith('.env');
 
       if (!isDotenv) continue;
@@ -403,7 +404,7 @@ const committedDotenv = defineRule({
           line: index + 1,
           column: 1,
           message:
-            'Dotenv file contains a non-placeholder value. Remove it from version control and rotate any exposed credentials.',
+            'Dotenv file contains a non-placeholder value that may expose sensitive configuration. Review the file before committing it.',
         });
 
         break;
