@@ -5,7 +5,7 @@
 A plugin-first, zero-dependency security policy linter for repositories, GitHub
 Actions workflows, MCP configurations, AI agent instruction files and container
 builds. It ships **31 security rules**, a stable rule API, three reporters
-(terminal, JSON and SARIF 2.1.0) and **755 tests** that run on the Node.js
+(terminal, JSON and SARIF 2.1.0) and **838 tests** that run on the Node.js
 built in test runner after installing development-only test dependencies.
 
 ```
@@ -314,7 +314,7 @@ Human-readable release notes live in [CHANGELOG.md](CHANGELOG.md). The release p
 
 ```bash
 npm ci            # install development-only test dependencies
-npm test          # 755 tests
+npm test          # 838 tests
 npm run self-scan # self scan
 npm run test:fuzz # fast-check property tests
 ```
