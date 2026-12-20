@@ -40,6 +40,14 @@ You need Node.js 18.18 or newer.
 npx sentinel-lint scan .
 ```
 
+From a checkout, run `node bin/sentinel-lint.mjs scan .` instead.
+
+> [!WARNING]
+> A `.sentinelrc.json` in the scanned project can load plugins, and plugins are
+> code that runs on your machine. To scan a project you do not trust, pass your
+> own settings with `--config path/to/trusted.json`. The project's file is then
+> ignored.
+
 Or check every pull request with the GitHub Action:
 
 ```yaml
@@ -62,6 +70,9 @@ jobs:
         with:
           fail-on: high
 ```
+
+Keep the `pull_request` trigger and give the job no secrets, because a pull
+request can change the plugins it loads. Never run it on `pull_request_target`.
 
 To see findings in the Security tab of your repository, follow the
 [code scanning setup](docs/GITHUB_ACTION.md#github-code-scanning).
@@ -136,15 +147,17 @@ with a [plugin](docs/plugins.md).
 
 ## How it works
 
-- **Offline.** A scan never uses the network.
+- **Offline.** The scanner and its built-in rules never use the network.
 - **Predictable.** The same input gives the same findings in the same order.
-- **Contained.** Rules receive text and never open files. One broken rule
-  becomes a diagnostic and the scan continues.
+- **Contained.** Built-in rules receive text and never open files. One broken
+  rule becomes a diagnostic and the scan continues. Plugins are ordinary code
+  and are not sandboxed.
 - **Tested.** 852 tests run on Linux and Windows with Node.js 18, 20, 22 and 24.
 
-The rules are high precision heuristics, not proof of safety. They do not
-follow data across files, resolve transitive dependencies or replace review. A
-clean scan means the known bad shapes are absent, nothing more.
+The rules are high precision heuristics, not proof of safety. One rule links
+evidence from several files, but none follow data across files, resolve
+transitive dependencies or replace review. A clean scan means the enabled rules
+matched nothing in the files that were scanned.
 
 ## Contributing
 

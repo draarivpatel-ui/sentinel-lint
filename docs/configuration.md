@@ -57,8 +57,9 @@ itself to `off` remains the broad opt out.
 | 3 | Unexpected internal error |
 
 By default the threshold is `warning`. `--fail-on critical` makes the command
-advisory for errors but blocking for critical findings, and `--fail-on off`
-never fails.
+advisory for errors but blocking for critical findings, and with
+`--fail-on off` findings never fail the command. Usage and internal errors still
+do.
 
 ## Inline suppression
 

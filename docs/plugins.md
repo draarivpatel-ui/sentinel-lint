@@ -33,6 +33,10 @@ holds that config, after symlinks are resolved, so a committed config cannot
 reach into an unrelated directory. Pass `--plugin` on the command line for a
 module stored elsewhere; paths named on the command line are not restricted.
 
+That path check is not a sandbox. A loaded plugin can read files and use the
+network like any other Node.js program. Use `--config` with your own file to
+scan a project you do not trust.
+
 ## Programmatic API
 
 ```js

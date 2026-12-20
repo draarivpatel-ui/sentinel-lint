@@ -13,12 +13,13 @@ All notable changes to sentinel-lint are documented in this file. The format is 
 
 ### Changed
 
+- Documented that a configuration file in the scanned project can load plugins, and how to scan a project you do not trust.
 - Rewrote the README around a quick start, with a logo and a real scan. Configuration and plugin reference moved to `docs/configuration.md` and `docs/plugins.md`.
 - Updated the GitHub Marketplace description.
 
 ### Upgrade impact
 
-- `repo/committed-dotenv` can report new warnings in repositories that were clean under 0.4.0. No other rule changed.
+- `repo/committed-dotenv` can report new warnings in repositories that were clean under 0.4.0. A warning fails the command line default threshold, but not the `high` default of the GitHub Action. No other rule changed.
 
 ## [0.4.0] - 2026-12-05
 
