@@ -491,6 +491,17 @@ Flags `http://` endpoints for remote servers, whether in a URL field or in
 arguments. Loopback addresses are exempt because local development over plain
 HTTP is normal and does not cross a network.
 
+## mcp/shell-command-wrapper
+
+- Severity: error
+- CWE: CWE-78
+- Files: MCP manifests
+
+Reports any server whose `command` basename is a shell (`sh`, `bash`, `zsh`,
+`cmd`, `powershell` or `pwsh`, including `.exe` and `.cmd` suffixes). Starting
+a manifest server through a shell introduces an unnecessary command interpreter
+boundary; launch the target executable or interpreter directly instead.
+
 ## mcp/invalid-config
 
 - Severity: warning

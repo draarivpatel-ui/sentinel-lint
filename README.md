@@ -26,7 +26,7 @@ sentinel-lint finds the security mistakes that hide in configuration: GitHub
 Actions workflows, MCP manifests, AI agent instruction files, Dockerfiles and
 Compose files. It tells you what is wrong, where it is and how to fix it.
 
-It ships **33 security rules**, runs offline and has no runtime dependencies.
+It ships **34 security rules**, runs offline and has no runtime dependencies.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/draarivpatel-ui/sentinel-lint/main/.github/assets/demo.png" width="820" alt="sentinel-lint scanning the bundled vulnerable example and reporting one critical, two error and one warning finding">
@@ -84,12 +84,12 @@ To see findings in the Security tab of your repository, follow the
 | GitHub Actions | 7 | Script injection, unpinned actions, `write-all` tokens, fork code in `pull_request_target` |
 | AI agent instructions | 4 | Hidden Unicode, remote shell installers, instructions that leak keys |
 | Containers | 7 | Root users, privileged mode, mounted Docker sockets, `curl` piped to a shell |
-| MCP manifests | 7 | Plaintext credentials, unpinned packages, whole-disk file access |
+| MCP manifests | 8 | Plaintext credentials, unpinned packages, whole-disk file access |
 | Source hygiene | 6 | Committed tokens and `.env` files, `eval`, unsafe HTML, shell injection |
 | Attack chains | 1 | Weak CI combined with risky agent or MCP settings in one repository |
 
 <details>
-<summary><b>See all 32 rules</b></summary>
+<summary><b>See all 34 rules</b></summary>
 
 | Rule | Severity | Catches |
 | ---- | -------- | ------- |
@@ -115,6 +115,7 @@ To see findings in the Security tab of your repository, follow the
 | [`mcp/cross-server-toxic-flow`](docs/rules.md#mcpcross-server-toxic-flow) | error | External content MCP server shares a client with an unmitigated privileged server |
 | [`mcp/unpinned-npx-package`](docs/rules.md#mcpunpinned-npx-package) | warning | `npx` package without an exact version |
 | [`mcp/shell-metacharacter-arg`](docs/rules.md#mcpshell-metacharacter-arg) | error | Server argument a shell would interpret |
+| [`mcp/shell-command-wrapper`](docs/rules.md#mcpshell-command-wrapper) | error | Server command launches a shell instead of a program |
 | [`mcp/broad-filesystem-root`](docs/rules.md#mcpbroad-filesystem-root) | error | Filesystem server rooted at `/` or `~` |
 | [`mcp/insecure-remote-url`](docs/rules.md#mcpinsecure-remote-url) | error | Remote MCP endpoint over plain HTTP |
 | [`mcp/invalid-config`](docs/rules.md#mcpinvalid-config) | warning | Manifest that is not valid JSON |
