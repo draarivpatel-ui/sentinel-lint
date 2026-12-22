@@ -672,6 +672,30 @@ A local build script inside the repository (for example,
 Remove unnecessary lifecycle scripts or replace remote fetches and inline
 evaluation with a reviewed script checked into the repository.
 
+## supply-chain/git-url-dependency
+
+Severity: `warning` | CWE: CWE-1357 | OWASP: A08:2021-Software and Data Integrity Failures | Applies to: `**/package.json`
+
+Flags entries in `dependencies`, `devDependencies`, `optionalDependencies` and
+`peerDependencies` that resolve from `git://`, `git+`, `http://`, `https://`,
+`file:` or a repository shorthand such as `owner/repo` instead of a registry
+semver version.
+
+```json
+{
+  "dependencies": {
+    "bad-git": "git+https://github.com/example/pkg.git#main",
+    "bad-http": "http://example.com/pkg.tgz",
+    "bad-shorthand": "example/pkg",
+    "good-semver": "^1.4.2",
+    "good-workspace": "workspace:*"
+  }
+}
+```
+
+Pin an exact registry version backed by a lockfile with integrity hashes so
+upstream branch or tarball changes cannot alter builds silently.
+
 ## Adding a rule
 
 See [CONTRIBUTING.md](../CONTRIBUTING.md) for the contract and

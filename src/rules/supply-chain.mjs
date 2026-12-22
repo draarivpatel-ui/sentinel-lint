@@ -13,6 +13,7 @@ import {
   parseJsonDocument,
   stringValue,
 } from '../json-pos.mjs';
+import { safeEvidenceLabel } from './helpers.mjs';
 
 const DOCS = 'docs/rules.md#';
 const LIFECYCLE_SCRIPTS = new Set(['preinstall', 'install', 'postinstall']);
@@ -86,4 +87,84 @@ export const lifecycleScriptRule = defineRule({
   },
 });
 
-export const supplyChainRules = Object.freeze([lifecycleScriptRule]);
+const DEPENDENCY_SECTIONS = [
+  'dependencies',
+  'devDependencies',
+  'optionalDependencies',
+  'peerDependencies',
+];
+const GITHUB_SHORTHAND_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:#[^\s]+)?$/;
+const MAX_FINDINGS_PER_FILE = 100;
+
+function classifyUnpinnedSource(spec) {
+  if (typeof spec !== 'string') return null;
+  const trimmed = spec.trim();
+  if (trimmed.length === 0) return null;
+
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith('git+') || lower.startsWith('git://') || lower.startsWith('git:')) {
+    return 'git URL';
+  }
+  if (lower.startsWith('http://') || lower.startsWith('https://')) {
+    return 'HTTP URL';
+  }
+  if (lower.startsWith('file:')) {
+    return 'local file path';
+  }
+  if (lower.startsWith('github:') || lower.startsWith('gitlab:') || lower.startsWith('bitbucket:')) {
+    return 'repository shorthand';
+  }
+  if (GITHUB_SHORTHAND_RE.test(trimmed)) {
+    return 'GitHub shorthand';
+  }
+  return null;
+}
+
+export const gitUrlDependencyRule = defineRule({
+  id: 'supply-chain/git-url-dependency',
+  title: 'Package dependency uses an unpinned git, HTTP, file, or repository shorthand source',
+  category: 'supply-chain',
+  severity: 'warning',
+  cwe: 'CWE-1357',
+  owasp: [OWASP_INTEGRITY],
+  precision: 'high',
+  securitySeverity: '6.5',
+  docsUrl: `${DOCS}supply-chaingit-url-dependency`,
+  rationale:
+    'Dependencies resolved from git URLs, HTTP tarballs, local file paths, or GitHub shorthands bypass registry version immutability and provenance checks. An upstream force-push, tag move, or compromised host can change the installed code without changing the version specifier.',
+  fix: 'Publish the package to a registry and pin an exact semver version backed by a lockfile with integrity hashes.',
+  appliesTo: ['**/package.json'],
+  check(ctx) {
+    let root;
+    try {
+      root = parseJsonDocument(ctx.text);
+    } catch (error) {
+      if (error instanceof JsonDocumentError) return [];
+      throw error;
+    }
+
+    const findings = [];
+    for (const section of DEPENDENCY_SECTIONS) {
+      const sectionEntry = getMember(root, section);
+      if (sectionEntry === null || sectionEntry.value.type !== 'object') continue;
+
+      for (const entry of getEntries(sectionEntry.value)) {
+        if (findings.length >= MAX_FINDINGS_PER_FILE) return findings;
+        const spec = stringValue(entry.value);
+        const sourceKind = classifyUnpinnedSource(spec);
+        if (sourceKind === null) continue;
+
+        const depName = safeEvidenceLabel(entry.key, 64);
+        findings.push({
+          line: entry.value.line,
+          column: entry.value.column,
+          message: `Dependency "${depName}" in ${section} uses a ${sourceKind} instead of a pinned registry version.`,
+        });
+      }
+    }
+
+    return findings;
+  },
+});
+
+export const supplyChainRules = Object.freeze([lifecycleScriptRule, gitUrlDependencyRule]);
