@@ -145,9 +145,15 @@ sentinel-lint scan . --sarif --output sentinel.sarif   # GitHub code scanning
 sentinel-lint scan . --json                            # machine readable
 sentinel-lint scan . --fail-on error                   # tolerate warnings in CI
 sentinel-lint scan . --quiet                           # one summary line
+sentinel-lint scan . --write-baseline sentinel-baseline.json  # record old findings
+sentinel-lint scan . --baseline sentinel-baseline.json        # fail only on new ones
 sentinel-lint rules                                    # list active rules
 sentinel-lint init .                                   # write .sentinelrc.json
 ```
+
+A [baseline](docs/configuration.md#baseline) lets a project adopt the scanner
+without fixing every old finding first. A pull request can edit a baseline
+that sits inside the scanned folder, so review changes to it.
 
 Turn rules on or off, change their severity or ignore one line with the options
 in [docs/configuration.md](docs/configuration.md). Add rules for your own team
