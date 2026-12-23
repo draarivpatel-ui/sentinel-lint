@@ -442,6 +442,31 @@ so `privileged: {{ .Values.privileged }}` is not reported, and it does not
 follow a `securityContext` written as a flow mapping over several lines. Text in
 block scalars outside `command` and `args`, such as ConfigMap data, is ignored.
 
+## circleci/mutable-orb
+
+- Severity: warning
+- CWE: CWE-1357
+- Files: `.circleci/config.yml`, `.circleci/config.yaml`
+
+Reports an entry in the top-level `orbs:` mapping that is `volatile`, pins only a
+major version such as `@1`, or has no version. A new orb release can then change
+what the pipeline runs without any change to the repository.
+
+```yaml
+# finding
+orbs:
+  node: circleci/node@volatile
+
+# safe
+orbs:
+  node: circleci/node@5.2.0
+```
+
+A `major.minor` version such as `@5.2` is not reported, and neither are `dev:`
+versions or references built from `<< ... >>` parameters. Inline orbs are not
+references, and the `orbs:` they declare themselves are not read. Flow mappings
+are read only when written on one line.
+
 ## mcp/cross-server-toxic-flow
 
 - Severity: error
