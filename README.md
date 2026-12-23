@@ -87,7 +87,7 @@ To see findings in the Security tab of your repository, follow the
 | Kubernetes | 1 | Privileged containers in manifests and Helm charts |
 | MCP manifests | 8 | Plaintext credentials, unpinned packages, whole-disk file access |
 | Source hygiene | 6 | Committed tokens and `.env` files, `eval`, unsafe HTML, shell injection |
-| Supply chain | 2 | Risky install lifecycle scripts, git/HTTP/`file:`/shorthand dependencies in `package.json` |
+| Supply chain | 3 | Risky install lifecycle scripts, git/HTTP/`file:`/shorthand dependencies in `package.json`, npm without TLS verification |
 | Attack chains | 1 | Weak CI combined with risky agent or MCP settings in one repository |
 
 <details>
@@ -131,6 +131,7 @@ To see findings in the Security tab of your repository, follow the
 | [`repo/committed-dotenv`](docs/rules.md#repocommitted-dotenv) | warning | Dotenv file containing non-placeholder values |
 | [`supply-chain/lifecycle-script`](docs/rules.md#supply-chainlifecycle-script) | error | Install lifecycle script runs risky command |
 | [`supply-chain/git-url-dependency`](docs/rules.md#supply-chaingit-url-dependency) | warning | Dependency resolved from a git URL, HTTP tarball, `file:` path or GitHub shorthand |
+| [`supply-chain/npmrc-strict-ssl-off`](docs/rules.md#supply-chainnpmrc-strict-ssl-off) | error | `.npmrc` disables TLS verification or sets a registry without HTTPS |
 
 </details>
 
