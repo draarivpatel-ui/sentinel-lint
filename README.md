@@ -26,7 +26,7 @@ sentinel-lint finds the security mistakes that hide in configuration: GitHub
 Actions workflows, MCP manifests, AI agent instruction files, Dockerfiles and
 Compose files. It tells you what is wrong, where it is and how to fix it.
 
-It ships **35 security rules**, runs offline and has no runtime dependencies.
+It ships **36 security rules**, runs offline and has no runtime dependencies.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/draarivpatel-ui/sentinel-lint/main/.github/assets/demo.png" width="820" alt="sentinel-lint scanning the bundled vulnerable example and reporting one critical, two error and one warning finding">
@@ -81,7 +81,7 @@ To see findings in the Security tab of your repository, follow the
 
 | Area | Rules | Examples |
 | ---- | ----- | -------- |
-| GitHub Actions | 7 | Script injection, unpinned actions, `write-all` tokens, fork code in `pull_request_target` |
+| GitHub Actions | 8 | Script injection, unpinned actions, `write-all` tokens, fork code in `pull_request_target` |
 | AI agent instructions | 4 | Hidden Unicode, remote shell installers, instructions that leak keys |
 | Containers | 7 | Root users, privileged mode, mounted Docker sockets, `curl` piped to a shell |
 | MCP manifests | 8 | Plaintext credentials, unpinned packages, whole-disk file access |
@@ -90,11 +90,12 @@ To see findings in the Security tab of your repository, follow the
 | Attack chains | 1 | Weak CI combined with risky agent or MCP settings in one repository |
 
 <details>
-<summary><b>See all 35 rules</b></summary>
+<summary><b>See all 36 rules</b></summary>
 
 | Rule | Severity | Catches |
 | ---- | -------- | ------- |
 | [`actions/script-injection`](docs/rules.md#actionsscript-injection) | critical | Untrusted context interpolated into a `run:` script |
+| [`actions/github-script-injection`](docs/rules.md#actionsgithub-script-injection) | critical | Untrusted context interpolated into an `actions/github-script` script |
 | [`actions/expression-dataflow`](docs/rules.md#actionsexpression-dataflow) | error | Step env derived from untrusted context expanded unsafely in shell |
 | [`actions/unpinned-action`](docs/rules.md#actionsunpinned-action) | warning | Third-party action on a mutable tag or branch |
 | [`actions/write-all-permissions`](docs/rules.md#actionswrite-all-permissions) | error | Workflow grants `write-all` token permissions |
