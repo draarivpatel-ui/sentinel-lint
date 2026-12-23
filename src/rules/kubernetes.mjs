@@ -6,7 +6,13 @@
  */
 
 import { defineRule } from '../rule-api.mjs';
-import { findYamlScalarBlockEnd, scanYamlNodeLine, stripYamlComment, workflowLines } from './workflow-steps.mjs';
+import {
+  findYamlScalarBlockEnd,
+  scanYamlNodeLine,
+  stripYamlComment,
+  workflowLines,
+  yamlScalar,
+} from './workflow-steps.mjs';
 
 const DOCS = 'docs/rules.md#';
 const KUBERNETES_GLOBS = ['k8s', 'manifests', 'deploy', 'charts'].flatMap((directory) => [
@@ -95,4 +101,140 @@ export const privilegedContainerRule = defineRule({
   },
 });
 
-export const kubernetesRules = Object.freeze([privilegedContainerRule]);
+const HOST_NAMESPACE_KEYS = new Set(['hostNetwork', 'hostPID', 'hostIPC']);
+// Where the pod spec sits in each kind that carries one.
+const POD_SPEC_PATHS = new Map([
+  ['Pod', 'spec'],
+  ['PodTemplate', 'template.spec'],
+  ['Deployment', 'spec.template.spec'],
+  ['StatefulSet', 'spec.template.spec'],
+  ['DaemonSet', 'spec.template.spec'],
+  ['ReplicaSet', 'spec.template.spec'],
+  ['ReplicationController', 'spec.template.spec'],
+  ['Job', 'spec.template.spec'],
+  ['CronJob', 'spec.jobTemplate.spec.template.spec'],
+]);
+// Quoted scalars, flow punctuation, key separators and plain scalars.
+const FLOW_TOKEN_RE =
+  /"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[{}[\],]|(?<=["']):|:(?=$|[\s{}[\],])|[^{}[\],:"'\s](?:[^{}[\],:]|:(?!$|[\s{}[\],]))*/g;
+
+/** Keys and scalar values of a one line flow mapping, with their parent keys. */
+function flowEntries(value) {
+  const entries = [];
+  const open = [];
+  let scalar = null;
+  let key = null;
+  for (const match of value.matchAll(FLOW_TOKEN_RE)) {
+    const token = match[0];
+    if (token === ':') {
+      key = scalar;
+    } else if (token === '{' || token === '[') {
+      open.push(token === '[' ? '[]' : (key && yamlScalar(key[0])) ?? '?');
+      key = null;
+    } else if (token === '}' || token === ']') {
+      open.pop();
+      key = null;
+    } else if (token === ',') {
+      key = null;
+    } else if (key !== null) {
+      entries.push({ parents: open.slice(1), key: yamlScalar(key[0]), value: token.trim(), offset: key.index });
+      key = null;
+    } else {
+      scalar = match;
+    }
+  }
+  return entries;
+}
+
+export const hostNetworkEnabledRule = defineRule({
+  id: 'k8s/host-network-enabled',
+  title: 'Kubernetes pod shares a host namespace',
+  category: 'k8s',
+  severity: 'error',
+  cwe: 'CWE-250',
+  owasp: ['A05:2021-Security Misconfiguration'],
+  docsUrl: `${DOCS}k8shost-network-enabled`,
+  rationale:
+    'A pod that shares the network, PID or IPC namespace of its node can reach services bound to the node, or see and interact with processes outside the pod. A compromised workload gets a much wider path to the node and its other pods.',
+  fix: 'Remove hostNetwork, hostPID and hostIPC or set them to false. Expose ports through a Service and keep node level access to workloads that need it.',
+  appliesTo: KUBERNETES_GLOBS,
+  check(ctx) {
+    const findings = [];
+    const lines = workflowLines(ctx.text);
+    // The open keys, and what the current YAML document has shown so far.
+    let stack = [];
+    let kinds = new Map();
+    let enabled = [];
+    let item = 0;
+
+    const record = (parents, key, value, line, column) => {
+      const path = parents.join('.');
+      if (key === 'kind' && (path === '' || path === 'items')) {
+        kinds.set(path === '' ? 0 : item, yamlScalar(value));
+      } else if (HOST_NAMESPACE_KEYS.has(key) && /^true$/i.test(value)) {
+        enabled.push({ path, key, line, column, item });
+      }
+    };
+    // The kind may follow the spec, so paths are judged when a document ends.
+    const endDocument = () => {
+      for (const { path, key, line, column, item: owner } of enabled) {
+        if (findings.length >= MAX_FINDINGS_PER_FILE) break;
+        const inList = kinds.get(0) === 'List' && path.startsWith('items.');
+        const spec = POD_SPEC_PATHS.get(kinds.get(inList ? owner : 0));
+        if (spec !== (inList ? path.slice('items.'.length) : path)) continue;
+        findings.push({
+          line,
+          column,
+          message: `This pod spec sets ${key}: true and shares that namespace with the node. Remove it or set it to false.`,
+        });
+      }
+      stack = [];
+      kinds = new Map();
+      enabled = [];
+    };
+    const closeTo = (indent) => {
+      while (stack.length > 0 && stack[stack.length - 1].indent >= indent) stack.pop();
+    };
+
+    for (let index = 0; index < lines.length; index += 1) {
+      const line = stripYamlComment(lines[index]);
+      if (line.trim() === '' || /^\s*\{\{/.test(line)) continue;
+      if (/^(?:---|\.\.\.)(?:\s|$)/.test(line)) {
+        endDocument();
+        continue;
+      }
+
+      const indent = line.length - line.trimStart().length;
+      const node = scanYamlNodeLine(line);
+      if (/^\s*-(?:\s|$)/.test(line)) {
+        closeTo(indent + 1);
+        if (stack.length === 1 && stack[0].key === 'items') item += 1;
+        if (node === null) continue;
+      }
+      closeTo(node === null ? indent : node.keyIndent);
+      if (node === null) {
+        // A key this reader cannot name still owns the lines nested under it.
+        stack.push({ indent, key: '?' });
+        continue;
+      }
+
+      const parents = stack.map((entry) => entry.key);
+      if (node.key !== null) {
+        record(parents, node.key, node.value.trim(), index + 1, node.keyIndent + 1);
+        stack.push({ indent: node.keyIndent, key: node.key });
+        parents.push(node.key);
+      }
+      if (/^[|>][-+0-9]*$/.test(node.value.trim())) {
+        index = findYamlScalarBlockEnd(lines, index, node.scalarBaseIndent);
+      } else if (node.value.startsWith('{')) {
+        for (const entry of flowEntries(node.value)) {
+          record([...parents, ...entry.parents], entry.key, entry.value, index + 1, node.valueStart + entry.offset + 1);
+        }
+      }
+    }
+    endDocument();
+    return findings;
+  },
+});
+
+export const kubernetesRules = Object.freeze([privilegedContainerRule, hostNetworkEnabledRule]);

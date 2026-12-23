@@ -108,3 +108,151 @@ test('k8s/privileged-container ignores the same words outside a container spec',
   ].join('\n');
   assert.deepEqual(await positions(t, text), []);
 });
+
+const HOST_RULE = 'k8s/host-network-enabled';
+
+async function hostPositions(t, text, file = 'k8s/workload.yaml') {
+  const result = await scanTree(t, { [file]: text });
+  return byRule(result, HOST_RULE).map((finding) => [finding.line, finding.column]);
+}
+
+test('k8s/host-network-enabled flags each host namespace of a bare Pod', async (t) => {
+  const text = [
+    'apiVersion: v1',
+    'kind: Pod',
+    'spec:',
+    '  hostNetwork: true # needed by the agent',
+    '  containers:',
+    '  - name: app',
+    '  hostPID: True',
+    '  "hostIPC": true',
+    '',
+  ].join('\n');
+  const findings = byRule(await scanTree(t, { 'k8s/pod.yaml': text }), HOST_RULE);
+  assert.deepEqual(findings.map((finding) => [finding.line, finding.column]), [[4, 3], [7, 3], [8, 3]]);
+  assert.deepEqual(
+    findings.map((finding) => /sets (\w+): true/.exec(finding.message)[1]),
+    ['hostNetwork', 'hostPID', 'hostIPC'],
+  );
+  assert.equal(findings[0].severity, 'error');
+  assert.equal(findings[0].cwe, 'CWE-250');
+});
+
+test('k8s/host-network-enabled finds the pod template of workload kinds', async (t) => {
+  const deployment = [
+    'spec:',
+    '  template:',
+    '    metadata:',
+    '      labels:',
+    '        app.kubernetes.io/name: app',
+    '    spec:',
+    '{{- if .Values.host }}',
+    '      hostNetwork: true',
+    '{{- end }}',
+    'kind: "Deployment"',
+    '---',
+    'kind: CronJob',
+    'spec:',
+    '  jobTemplate:',
+    '    spec:',
+    '      template:',
+    '        spec:',
+    '          hostPID: true',
+    '          hostIPC: true',
+    '',
+  ].join('\n');
+  assert.deepEqual(await hostPositions(t, deployment, 'charts/app/templates/a.yaml'), [[8, 7], [18, 11], [19, 11]]);
+});
+
+test('k8s/host-network-enabled reads flow mappings and List items', async (t) => {
+  const flow = 'spec: { containers: [{ name: app }], hostNetwork: true }';
+  assert.deepEqual(await hostPositions(t, `kind: Pod\n${flow}\n`), [[2, flow.indexOf('hostNetwork') + 1]]);
+  const nested = '  template: {"spec": {"hostPID":true}}';
+  assert.deepEqual(
+    await hostPositions(t, `kind: DaemonSet\nspec:\n${nested}\n`),
+    [[3, nested.indexOf('"hostPID') + 1]],
+  );
+  const list = [
+    'kind: List',
+    'items:',
+    '- kind: ConfigMap',
+    '  spec:',
+    '    hostNetwork: true',
+    '-',
+    '  spec:',
+    '    hostIPC: true',
+    '  kind: Pod',
+    '',
+  ].join('\n');
+  assert.deepEqual(await hostPositions(t, list), [[8, 5]]);
+});
+
+test('k8s/host-network-enabled stays fast on an unclosed quote full of backslashes', async (t) => {
+  const slashes = '\\'.repeat(5000);
+  const text = `kind: Pod\nspec: { a: "${slashes}\n---\nkind: Pod\nspec: { a: '${slashes}', hostPID: true }\n`;
+  const started = Date.now();
+  const found = await hostPositions(t, text);
+  assert.ok(Date.now() - started < 5000);
+  assert.deepEqual(found, [[5, 5016]]);
+});
+
+test('k8s/host-network-enabled accepts values that are not boolean true', async (t) => {
+  const text = [
+    'kind: Pod',
+    'spec:',
+    '  hostNetwork: false',
+    '  hostPID: "true"',
+    '  hostIPC: {{ .Values.hostIPC }}',
+    '  # hostNetwork: true',
+    '---',
+    'kind: Pod',
+    'spec: { hostNetwork: false, hostPID: "true" }',
+    '---',
+    'kind: Pod',
+    'spec:',
+    '  containers: []',
+    '',
+  ].join('\n');
+  assert.deepEqual(await hostPositions(t, text), []);
+});
+
+test('k8s/host-network-enabled ignores the keys outside a pod spec', async (t) => {
+  const text = [
+    'kind: ConfigMap',
+    'data:',
+    '  hostNetwork: true',
+    '  pod.yaml: |',
+    '    kind: Pod',
+    '    spec:',
+    '      hostNetwork: true',
+    'spec:',
+    '  hostNetwork: true',
+    '---',
+    'kind: Pod',
+    'metadata:',
+    '  annotations:',
+    '    hostNetwork: true',
+    '    example.com/spec:',
+    '      hostPID: true',
+    '  labels: { hostIPC: true }',
+    'spec:',
+    '  containers:',
+    '    - name: app',
+    '      hostNetwork: true',
+    '      args:',
+    '        - |',
+    '          hostPID: true',
+    '---',
+    'kind: Deployment',
+    'spec:',
+    '  hostNetwork: true',
+    '---',
+    '# not a Kubernetes manifest',
+    'spec:',
+    '  hostNetwork: true',
+    'hostPID: true',
+    '',
+  ].join('\n');
+  assert.deepEqual(await hostPositions(t, text), []);
+  assert.deepEqual(await hostPositions(t, 'kind: Pod\nspec:\n  hostNetwork: true\n', 'config/pod.yaml'), []);
+});
