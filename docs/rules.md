@@ -415,6 +415,33 @@ so write access is effectively host root. A target path that happens to be
 `/var/run/docker.sock` without the host socket as source is not enough for a
 finding.
 
+## k8s/privileged-container
+
+- Severity: critical
+- CWE: CWE-250
+- Files: `*.yaml` and `*.yml` under a `k8s/`, `manifests/`, `deploy/` or `charts/` directory
+
+Reports `privileged: true` inside a `securityContext`, and a `--privileged` flag
+in a `command` or `args` list. A privileged container can take over its node.
+
+```yaml
+# finding
+securityContext:
+  privileged: true
+
+# safe
+securityContext:
+  privileged: false
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: [ALL]
+```
+
+The rule reads literal values line by line. It does not render Helm templates,
+so `privileged: {{ .Values.privileged }}` is not reported, and it does not
+follow a `securityContext` written as a flow mapping over several lines. Text in
+block scalars outside `command` and `args`, such as ConfigMap data, is ignored.
+
 ## mcp/cross-server-toxic-flow
 
 - Severity: error
