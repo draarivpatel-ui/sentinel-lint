@@ -699,6 +699,31 @@ instead of a registry semver version.
 Pin an exact registry version backed by a lockfile with integrity hashes so
 upstream branch or tarball changes cannot alter builds silently.
 
+## supply-chain/npmrc-strict-ssl-off
+
+- Severity: error
+- CWE: CWE-319
+- Files: `**/.npmrc`
+
+Reports `strict-ssl=false` and any `registry` or `@scope:registry` value that is
+not an `https://` URL. Either one lets someone on the network path replace the
+packages npm installs.
+
+```ini
+# finding
+strict-ssl=false
+registry=http://registry.example.com/
+
+# safe
+registry=https://registry.example.com/
+cafile=./certs/internal-ca.pem
+```
+
+Comments are ignored. A registry value that starts with an environment
+reference such as `${NPM_REGISTRY}` is not reported, because its value is not in
+the file. Registry URLs are never repeated in the message, since they can hold
+credentials.
+
 ## Adding a rule
 
 See [CONTRIBUTING.md](../CONTRIBUTING.md) for the contract and
