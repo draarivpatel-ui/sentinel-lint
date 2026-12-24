@@ -296,10 +296,12 @@ an `actions/checkout` cleans the folder. A separate `path` avoids that.
 
 A job or step is accepted when its `if` only holds for trusted builds:
 `github.event.workflow_run.event` equal to `push`, `schedule`, `release` or
-another event that a fork cannot cause, `head_repository.full_name` equal to
-`github.repository`, or `head_repository.fork` being false. A check of
-`conclusion` or `head_branch` is no guard, because a fork can name its branch
-`main` too.
+another event that a fork cannot cause, or `head_repository.full_name` equal to
+`github.repository`. The same goes for a job that `needs` such a job, because
+GitHub skips both, unless its own `if` uses `always()`, `failure()` or
+`cancelled()`. A check of `conclusion` or `head_branch` and a `branches` filter
+are no guard, because a fork can name its branch `main` too. `fork == false` is
+none either: a fork can have a parent, which is no fork itself.
 
 Not covered: downloads in `actions/github-script` or through the API, files
 that are copied out of the folder first, code in PowerShell or cmd steps, and
