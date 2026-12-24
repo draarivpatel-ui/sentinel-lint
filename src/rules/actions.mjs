@@ -8,9 +8,11 @@
  */
 
 import { defineRule } from '../rule-api.mjs';
+import { collectArtifactExecution } from './artifact-execution.mjs';
 import { analyzeShellTaint } from './expression-taint.mjs';
 import { describeExpression, findExpressions } from './expressions.mjs';
 import { collectShellUnits, scriptLines } from './run-script.mjs';
+import { safeEvidenceLabel } from './helpers.mjs';
 import { mapEntries, resolveNode, scalarNode as yamlScalarNode, scalarOffset } from './yaml-reader.mjs';
 import { describeScript, posixShellScope, readWorkflow, reportWorkflowDiagnostics, sourcePositionAt } from './workflow-steps.mjs';
 
@@ -1016,6 +1018,45 @@ const pullRequestTargetCheckout = defineRule({
   },
 });
 
+const workflowRunArtifactExecution = defineRule({
+  id: 'actions/workflow-run-artifact-execution',
+  title: 'workflow_run job runs a file from an untrusted artifact',
+  category: 'actions',
+  severity: 'critical',
+  cwe: 'CWE-829',
+  docsUrl: DOCS + 'actionsworkflow-run-artifact-execution',
+  rationale:
+    'A workflow_run job can have the repository secrets and a write scoped token, also when the build before it ran for a pull request from a fork. The author of that pull request controls every file in its artifacts, so running one of them hands over those rights.',
+  fix: 'Only read files from the artifact, and run code from the repository. If the job is meant for trusted builds only, add an if condition such as github.event.workflow_run.event == \'push\'.',
+  appliesTo: REPOSITORY_WORKFLOW_GLOBS,
+  check(ctx) {
+    const model = readWorkflow(ctx.text);
+    reportWorkflowDiagnostics(ctx, model);
+    const findings = [];
+    const seen = new Set();
+    for (const found of collectArtifactExecution(model)) {
+      const { step, download } = found;
+      const position = found.offset === null ? { line: step.usesLine, column: step.usesColumn } : sourcePositionAt(step.run.source, found.offset);
+      const key = `${position.line}:${position.column}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const origin = download.run === undefined ? download : sourcePositionAt(download.run.source, download.offset);
+      findings.push({
+        ...position,
+        message:
+          `This runs ${safeEvidenceLabel(found.label)} from an artifact of the triggering workflow run, so the author of a pull request can run code with the rights of this job. ` +
+          (found.overWorkspace
+            ? 'The artifact was unpacked over the workspace and can replace repository files. Download it to a separate path and only read it there.'
+            : 'Only read files from the artifact, and run code from the repository.'),
+        related: [
+          { file: ctx.path, line: origin.line, column: origin.column, message: 'untrusted artifact download evidence', kind: 'actions/artifact-download' },
+        ],
+      });
+    }
+    return findings;
+  },
+});
+
 /**
  * Workflow and job permission blocks that matter for token scope. An input
  * named permissions under a step does not count as a job permissions block.
@@ -1319,6 +1360,7 @@ export const actionRules = Object.freeze([
   unpinnedContainerImage,
   writeAllPermissions,
   pullRequestTargetCheckout,
+  workflowRunArtifactExecution,
   missingPermissions,
   envFileInjection,
   selfHostedRunnerOnPr,
