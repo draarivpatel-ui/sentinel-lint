@@ -1032,9 +1032,11 @@ const workflowRunArtifactExecution = defineRule({
   check(ctx) {
     const model = readWorkflow(ctx.text);
     reportWorkflowDiagnostics(ctx, model);
+    const result = collectArtifactExecution(model);
+    for (const diagnostic of result.diagnostics) ctx.diagnostic?.(diagnostic.code, diagnostic.message);
     const findings = [];
     const seen = new Set();
-    for (const found of collectArtifactExecution(model)) {
+    for (const found of result.findings) {
       const { step, download } = found;
       const position = found.offset === null ? { line: step.usesLine, column: step.usesColumn } : sourcePositionAt(step.run.source, found.offset);
       const key = `${position.line}:${position.column}`;
