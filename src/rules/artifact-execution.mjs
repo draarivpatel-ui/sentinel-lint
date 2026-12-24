@@ -1,0 +1,641 @@
+/**
+ * Finds files that a workflow_run job downloads from the build that triggered
+ * it and then runs.
+ *
+ * A job is followed step by step. Untrusted downloads mark a folder, and a
+ * command counts when it runs a file or a project from a marked folder.
+ * Reading a file is fine. Paths are compared as folders, never as text, and
+ * the parts that only the runner knows, such as `runner.temp`, stay symbols.
+ *
+ * Pure module: it runs nothing and reads no files.
+ */
+
+import { analyzeShellTaint, assignmentInfo } from './expression-taint.mjs';
+import { describeExpression, findExpressions } from './expressions.mjs';
+import { lowerWord, mapEntries, resolveNode, scalarNode } from './yaml-reader.mjs';
+import { posixShellScope } from './workflow-steps.mjs';
+
+const MAX_NESTED_SHELLS = 3;
+
+// Private characters stand for text that is not known here. A path can start
+// with the workspace, with a named place, or with something unknown.
+const WORKSPACE = '\ue000';
+const NAMED = '\ue001';
+const UNKNOWN = '\ue002';
+const FIRST_EXPRESSION = 0xe100;
+const LAST_EXPRESSION = 0xe7ff;
+const EXPRESSION_RUN = /([\ue100-\ue7ff])\1*/g;
+
+const REDIRECTIONS = new Set(['<', '>', '>>', '<<', '<<-', '>|', '<>', '<<<', '&>', '&>>']);
+const RESERVED = new Set(['then', 'do', 'else', 'elif', 'if', 'while', 'until', '!', 'time', '{', '}', 'done', 'fi', 'esac']);
+const DECLARATIONS = new Set(['export', 'readonly', 'declare', 'local']);
+const WRAPPERS = new Set(['sudo', 'env', 'command', 'exec', 'nohup', 'nice', 'timeout', 'stdbuf', 'setsid']);
+const WRAPPER_VALUES = new Set(['-u', '-g', '-n', '-k', '-s', '--user', '--group', '--unset', '--signal', '--kill-after']);
+
+const SHELLS = new Set(['sh', 'bash', 'dash', 'zsh', 'ksh']);
+const NONE = new Set();
+// Options that take a value, options whose value is a file that runs, and
+// options that replace the file by code or a module name.
+const INTERPRETERS = [
+  [/^(?:node|nodejs)$/, { values: new Set(['-C', '--conditions']), files: new Set(['-r', '--require', '--import', '--loader', '--experimental-loader']), code: /^(?:-e|-p|-pe|--eval|--print)$/ }],
+  [/^python(?:\d+(?:\.\d+)?)?$/, { values: new Set(['-W', '-X']), files: NONE, code: /^-[A-Za-z]*[cm]$/ }],
+  [/^ruby$/, { values: new Set(['-I']), files: new Set(['-r']), code: /^-[a-z]*e$/ }],
+  [/^perl$/, { values: new Set(['-I']), files: NONE, code: /^-[A-Za-z]*[eE]$/ }],
+  [/^php$/, { values: new Set(['-c', '-d']), files: new Set(['-f']), code: /^-r$/ }],
+  [/^(?:tsx|ts-node)$/, { values: new Set(['-P', '--project', '--tsconfig']), files: new Set(['-r', '--require', '--import']), code: /^(?:-e|-p|--eval|--print)$/ }],
+];
+const SHELL_OPTIONS = { values: { has: (text) => /^[-+][A-Za-z]*[oO]$/.test(text) }, files: new Set(['--rcfile', '--init-file']), code: /^-[A-Za-z]*c$/ };
+
+// Subcommands that run scripts of the project in the current folder.
+const PACKAGE_MANAGERS = {
+  npm: { folder: ['--prefix', '-C'], runs: /^(?:ci|clean-install|i|install|add|it|install-test|run|run-script|t|test|start|stop|restart|exec|x|rebuild|pack|publish|version)$/ },
+  pnpm: { folder: ['--dir', '-C'], runs: /^(?!(?:audit|config|licenses|list|ls|outdated|store|view|why)$)/ },
+  yarn: { folder: ['--cwd'], runs: /^(?!(?:audit|cache|config|info|licenses|list|outdated|versions|why)$)/, alone: true },
+};
+
+/** Event names that no pull request from a fork can cause. */
+const TRUSTED_EVENTS = '(?:push|schedule|workflow_dispatch|repository_dispatch|release|create|delete|merge_group)';
+const RUN = 'github\\.event\\.workflow_run';
+const GUARD = new RegExp(
+  '^(?:' +
+    [
+      `${RUN}\\.event\\s*==\\s*'${TRUSTED_EVENTS}'`,
+      `'${TRUSTED_EVENTS}'\\s*==\\s*${RUN}\\.event`,
+      `${RUN}\\.head_repository\\.full_name\\s*==\\s*github\\.repository`,
+      `github\\.repository\\s*==\\s*${RUN}\\.head_repository\\.full_name`,
+      `${RUN}\\.head_repository\\.fork\\s*==\\s*false`,
+      `!\\s*${RUN}\\.head_repository\\.fork`,
+    ].join('|') +
+    ')$',
+  'i'
+);
+
+/** Split a condition at an operator that stands outside quotes and parentheses. */
+function splitCondition(text, operator) {
+  const parts = [];
+  let depth = 0;
+  let quoted = false;
+  let start = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    if (char === "'") quoted = !quoted;
+    if (quoted) continue;
+    if (char === '(') depth += 1;
+    else if (char === ')') depth -= 1;
+    else if (depth === 0 && text.startsWith(operator, index)) {
+      parts.push(text.slice(start, index));
+      index += operator.length - 1;
+      start = index + 1;
+    }
+  }
+  parts.push(text.slice(start));
+  return parts;
+}
+
+/** True when a condition can only hold for a build of trusted code. A form that is not known does not count. */
+function isGuard(condition, depth = 0) {
+  const text = condition.trim();
+  if (depth > 20) return false;
+  const choices = splitCondition(text, '||');
+  if (choices.length > 1) return choices.every((part) => isGuard(part, depth + 1));
+  const parts = splitCondition(text, '&&');
+  if (parts.length > 1) return parts.some((part) => isGuard(part, depth + 1));
+  if (text.startsWith('(') && text.endsWith(')')) return isGuard(text.slice(1, -1), depth + 1);
+  return GUARD.test(text);
+}
+
+function hasGuard(node) {
+  return mapEntries(node, 'if').some((entry) => {
+    const text = scalarNode(entry.value)?.value.trim() ?? '';
+    const [found] = findExpressions(text);
+    // Text around an expression makes the condition a string, which is always true.
+    if (found === undefined) return isGuard(text);
+    return found.start === 0 && found.end === text.length && isGuard(found.text);
+  });
+}
+
+function readsTriggeringRun(paths) {
+  return paths.some((path) => path[0] === 'github' && path[1] === 'event' && path[2] === 'workflow_run');
+}
+
+/** A folder or file as segments. The first one says where the path starts. Null when that is not known. */
+function toPlace(text, folder) {
+  let place;
+  let rest = text;
+  if (text.startsWith(WORKSPACE)) {
+    place = [WORKSPACE];
+    rest = text.slice(1);
+  } else if (text.startsWith('/')) {
+    place = ['/'];
+  } else if (text === '~' || text.startsWith('~/')) {
+    place = [`${NAMED}home`];
+    rest = text.slice(1);
+  } else if (text.startsWith(NAMED)) {
+    const end = text.indexOf('/');
+    place = [end === -1 ? text : text.slice(0, end)];
+    rest = end === -1 ? '' : text.slice(end);
+  } else if (text.startsWith(UNKNOWN) || folder === null) {
+    return null;
+  } else {
+    place = [...folder];
+  }
+  for (const segment of rest.split('/')) {
+    if (segment === '' || segment === '.') continue;
+    if (segment !== '..') place.push(segment);
+    else if (place.length === 1 || /[\ue001\ue002]/.test(place.at(-1))) return null;
+    else place.pop();
+  }
+  return place;
+}
+
+function isInside(place, folder) {
+  return place !== null && folder.every((segment, index) => place[index] === segment);
+}
+
+const placeText = (place) => (place === null ? UNKNOWN : place.join('/'));
+
+/** Follows the steps of one job. */
+class JobReader {
+  constructor(jobNode, workflowNode) {
+    this.jobNode = jobNode;
+    this.workflowNode = workflowNode;
+    /** Marked folders: { folder, cleaned, step position } */
+    this.downloads = [];
+    this.downloadFolders = new Map();
+    this.findings = [];
+  }
+
+  // Values ---------------------------------------------------------------
+
+  /** Literal env values of a step with those of its job and workflow. */
+  readEnv(step) {
+    this.env = new Map();
+    for (const node of [this.workflowNode, this.jobNode, step.node]) {
+      for (const env of mapEntries(node, 'env')) {
+        const map = resolveNode(env.value);
+        if (map?.kind !== 'map') continue;
+        for (const entry of map.entries) {
+          const name = scalarNode(entry.key)?.value;
+          const value = scalarNode(entry.value)?.value;
+          if (name !== undefined && value !== undefined) this.env.set(name, this.valueText(value));
+        }
+      }
+    }
+  }
+
+  /** What an expression stands for, as far as it matters for a path. */
+  expressionText(expression) {
+    const name = expression.replace(/\s+/g, '').toLowerCase();
+    if (name === 'github.workspace') return WORKSPACE;
+    if (name.startsWith('env.')) {
+      for (const [key, value] of this.env ?? []) if (key.toLowerCase() === name.slice(4)) return value;
+    }
+    const output = /^steps\.([\w-]+)\.outputs\.download-path$/.exec(name);
+    if (output !== null && this.downloadFolders.has(output[1])) return placeText(this.downloadFolders.get(output[1]));
+    return NAMED + name.replaceAll('/', '|');
+  }
+
+  valueText(value) {
+    let text = '';
+    let copied = 0;
+    for (const found of findExpressions(value)) {
+      text += value.slice(copied, found.start) + this.expressionText(found.text);
+      copied = found.end;
+    }
+    return (text + value.slice(copied)).trim();
+  }
+
+  variableText(name) {
+    if (this.variables.has(name)) return this.variables.get(name);
+    if (this.env.has(name)) return this.env.get(name);
+    if (name === 'GITHUB_WORKSPACE') return WORKSPACE;
+    if (name === 'RUNNER_TEMP') return `${NAMED}runner.temp`;
+    if (name === 'HOME') return `${NAMED}home`;
+    if (name === 'PWD') return placeText(this.folder);
+    return `${NAMED}$${name}`;
+  }
+
+  wordText(word, from = 0) {
+    let text = '';
+    for (const part of word.parts) {
+      if (part.kind === 'literal') {
+        text += part.text.replace(EXPRESSION_RUN, (run) => this.expressionText(this.expressions[run.charCodeAt(0) - FIRST_EXPRESSION].text));
+      } else if (part.kind === 'var' && part.name !== undefined) {
+        text += this.variableText(part.name);
+      } else if (part.kind === 'substitution' && part.tokens.length === 1 && part.tokens[0].text === 'pwd') {
+        text += placeText(this.folder);
+      } else {
+        text += UNKNOWN;
+      }
+    }
+    return from === 0 ? text : text.slice(from);
+  }
+
+  /** True when a word holds something of the run that triggered this workflow, such as its id. */
+  namesTriggeringRun(word) {
+    return word.parts.some((part) => {
+      if (part.kind === 'literal') {
+        return [...part.text.matchAll(EXPRESSION_RUN)].some((run) =>
+          readsTriggeringRun(describeExpression(this.expressions[run[0].charCodeAt(0) - FIRST_EXPRESSION].text, this.scope).paths));
+      }
+      if (part.kind !== 'var') return false;
+      if (this.variables.has(part.name)) return this.runVariables.has(part.name);
+      return readsTriggeringRun(this.scope.get(String(part.name).toLowerCase())?.paths ?? []);
+    });
+  }
+
+  // Marked folders -------------------------------------------------------
+
+  mark(folder, position) {
+    if (folder !== null) this.downloads.push({ folder, cleaned: [], ...position });
+  }
+
+  /** The download that a file or folder comes from. */
+  downloadOf(place) {
+    if (place === null) return undefined;
+    return this.downloads.find((download) => isInside(place, download.folder) && !download.cleaned.some((folder) => isInside(place, folder)));
+  }
+
+  place(word) {
+    return toPlace(this.wordText(word), this.folder);
+  }
+
+  report(download, label) {
+    if (download === undefined) return;
+    this.findings.push({ offset: this.commandStart, step: this.step, download, label, overWorkspace: download.folder.length === 1 && download.folder[0] === WORKSPACE });
+  }
+
+  // Steps ----------------------------------------------------------------
+
+  readStep(step) {
+    this.step = step;
+    this.scope = step.scope;
+    this.readEnv(step);
+    this.folder = [WORKSPACE];
+    const guarded = hasGuard(step.node);
+    if (step.uses !== null) {
+      this.readAction(step, guarded);
+      return;
+    }
+    if (step.run === null || guarded || !posixShellScope(step).posix) return;
+    this.folder = this.workingFolder(step);
+    this.variables = new Map();
+    this.runVariables = new Set();
+    this.folders = [];
+    this.expressions = [];
+    this.readScript(step.run.text, 0, 0);
+  }
+
+  workingFolder(step) {
+    const own = scalarNode(mapEntries(step.node, 'working-directory').at(-1)?.value ?? null)?.value;
+    if (own !== undefined) return toPlace(this.valueText(own), this.folder);
+    for (const node of [this.jobNode, this.workflowNode]) {
+      for (const defaults of mapEntries(node, 'defaults')) {
+        for (const run of mapEntries(defaults.value, 'run')) {
+          const value = scalarNode(mapEntries(run.value, 'working-directory').at(-1)?.value ?? null)?.value;
+          if (value !== undefined) return toPlace(this.valueText(value), this.folder);
+        }
+      }
+    }
+    return this.folder;
+  }
+
+  readAction(step, guarded) {
+    const input = (name) => step.with.findLast((entry) => entry.name.toLowerCase() === name)?.value;
+    const action = step.uses.split('@')[0].toLowerCase();
+    const folder = toPlace(this.valueText(input('path') ?? ''), this.folder);
+    const position = { line: step.usesLine, column: step.usesColumn };
+    if (action === 'actions/download-artifact') {
+      const id = scalarNode(mapEntries(step.node, 'id').at(-1)?.value ?? null)?.value;
+      if (id !== undefined && folder !== null) this.downloadFolders.set(id.trim().toLowerCase(), folder);
+      const paths = findExpressions(input('run-id') ?? '').flatMap((found) => describeExpression(found.text, step.scope).paths);
+      if (!guarded && readsTriggeringRun(paths)) this.mark(folder, position);
+    } else if (action === 'actions/checkout') {
+      // A checkout cleans its folder first, unless it is told not to or may be skipped.
+      const keeps = /^false$/i.test((input('clean') ?? '').trim()) || mapEntries(step.node, 'if').length > 0;
+      if (keeps || folder === null) return;
+      this.downloads = this.downloads.filter((download) => !isInside(download.folder, folder));
+      for (const download of this.downloads) if (isInside(folder, download.folder)) download.cleaned.push(folder);
+    } else if (!guarded && (step.uses.startsWith('./') || step.uses.startsWith('../'))) {
+      const download = this.downloadOf(toPlace(step.uses, this.folder));
+      if (download === undefined) return;
+      this.commandStart = null;
+      this.report(download, step.uses);
+    }
+  }
+
+  // Scripts --------------------------------------------------------------
+
+  /** Read a script. `fixedStart` is where a script inside a string is reported. */
+  readScript(script, depth, fixedStart) {
+    let text = script;
+    if (depth === 0) {
+      let masked = '';
+      let copied = 0;
+      for (const found of findExpressions(script)) {
+        const code = FIRST_EXPRESSION + this.expressions.length;
+        if (code > LAST_EXPRESSION) break;
+        this.expressions.push(found);
+        masked += script.slice(copied, found.start) + String.fromCharCode(code).repeat(found.end - found.start);
+        copied = found.end;
+      }
+      text = masked + script.slice(copied);
+    }
+    const shell = posixShellScope(this.step).shell ?? 'bash';
+    // Bodies of here-documents are data, and this reader leaves them out.
+    this.readTokens(analyzeShellTaint(text, [], { shell }).tokens, depth, depth === 0 ? null : fixedStart);
+  }
+
+  readTokens(tokens, depth, fixedStart) {
+    const groups = [];
+    let command = { words: [], input: [] };
+    let pipe = [];
+    let redirection = null;
+
+    const finish = (piped) => {
+      if (command.words.length > 0) {
+        this.commandStart = fixedStart ?? command.words[0].start;
+        this.readCommand(command, pipe, depth, fixedStart);
+        pipe.push(command);
+      }
+      if (!piped) pipe = [];
+      command = { words: [], input: [] };
+      redirection = null;
+    };
+
+    for (let index = 0; index < tokens.length; index += 1) {
+      const token = tokens[index];
+      if (token.type === 'word') {
+        if (redirection === null) command.words.push(token);
+        else if (redirection === '<') command.input.push(token);
+        redirection = null;
+        continue;
+      }
+      const operator = token.operator;
+      if (REDIRECTIONS.has(operator)) {
+        // In "2>file" the number belongs to the redirection.
+        const last = command.words.at(-1);
+        if (last !== undefined && last.end === token.start && /^\d+$/.test(last.text)) command.words.pop();
+        redirection = operator;
+      } else if (operator === '&' && redirection !== null) {
+        // ">&2" and "2>&1": the word behind it is a number.
+      } else if (operator === '(') {
+        const next = tokens[index + 1];
+        if (command.words.length === 1 && next?.operator === ')') {
+          // "name()" starts a function. Its body is read like any command.
+          command = { words: [], input: [] };
+          index += 1;
+          continue;
+        }
+        groups.push({ command, pipe, folder: this.folder, from: index + 1, feeds: redirection === '<' });
+        command = { words: [], input: [] };
+        pipe = [];
+        redirection = null;
+      } else if (operator === ')') {
+        const group = groups.pop();
+        if (group === undefined) {
+          // The pattern of a case branch.
+          command = { words: [], input: [] };
+          continue;
+        }
+        finish(false);
+        ({ command, pipe, folder: this.folder } = group);
+        // "source <(cat file)" runs what the group prints.
+        if (group.feeds) command.input.push(...tokens.slice(group.from, index).filter((item) => item.type === 'word'));
+      } else {
+        finish(operator === '|' || operator === '|&');
+      }
+    }
+    finish(false);
+  }
+
+  readCommand(command, pipe, depth, fixedStart) {
+    for (const word of command.words) {
+      for (const part of word.parts) {
+        if (part.kind !== 'substitution') continue;
+        const { commandStart, folder } = this;
+        this.readTokens(part.tokens, depth, fixedStart);
+        this.commandStart = commandStart;
+        this.folder = folder;
+      }
+    }
+    const words = this.withoutPrefixes(command.words);
+    if (words.length === 0) return;
+    const name = this.wordText(words[0]);
+    const args = words.slice(1);
+    const program = name.split('/').at(-1);
+
+    if (name === 'popd') {
+      this.folder = this.folders.pop() ?? null;
+      return;
+    }
+    if (name === 'cd' || name === 'pushd') {
+      if (name === 'pushd') this.folders.push(this.folder);
+      const target = args.find((word) => !this.wordText(word).startsWith('-'));
+      this.folder = target === undefined ? null : this.place(target);
+      return;
+    }
+    if (name === 'gh') return this.readDownload(args);
+    if (program === 'unzip' || program === 'tar') return this.readUnpacking(program, args);
+    if (name === 'eval') {
+      const download = args.flatMap((word) => this.printedWords(word)).map((word) => this.downloadOf(this.place(word))).find(Boolean);
+      return this.report(download, 'eval');
+    }
+    if (name.includes('/')) {
+      const download = this.downloadOf(toPlace(name, this.folder));
+      if (download !== undefined) return this.report(download, this.label(words[0]));
+    }
+    if (name === 'source' || name === '.') {
+      const [file] = args;
+      return file === undefined ? this.runsInput(command, [], name) : this.runsFile(file);
+    }
+    if (SHELLS.has(program)) return this.readInterpreter(program, SHELL_OPTIONS, args, command, pipe, depth);
+    const interpreter = INTERPRETERS.find(([pattern]) => pattern.test(program));
+    if (interpreter !== undefined) return this.readInterpreter(program, interpreter[1], args, command, pipe, depth);
+    if (program === 'make' || program === 'gmake') return this.readMake(program, args);
+    if (Object.hasOwn(PACKAGE_MANAGERS, program)) this.readPackageManager(program, args);
+  }
+
+  /** Drop keywords, assignments, sudo, env and the like in front of the program. */
+  withoutPrefixes(words) {
+    let index = 0;
+    let declares = false;
+    for (; index < words.length; index += 1) {
+      const text = words[index].text;
+      const assignment = assignmentInfo(words[index]);
+      if (assignment !== null) {
+        const value = this.wordText(words[index], assignment.name.length + (assignment.appends ? 2 : 1));
+        // "NAME=value program" sets it for that program only, which is close enough here.
+        this.variables.set(assignment.name, value);
+        if (this.namesTriggeringRun(words[index])) this.runVariables.add(assignment.name);
+        else this.runVariables.delete(assignment.name);
+      } else if (DECLARATIONS.has(text)) declares = true;
+      else if (!RESERVED.has(text)) break;
+    }
+    if (declares) return [];
+    if (words[index]?.text === 'for') {
+      // The first item stands for all of them.
+      const [name, , item] = words.slice(index + 1);
+      if (name !== undefined && item !== undefined) this.variables.set(name.text, this.wordText(item));
+      return [];
+    }
+    if (!WRAPPERS.has(words[index]?.text)) return words.slice(index);
+    const wrapper = words[index].text;
+    index += 1;
+    while (index < words.length && (words[index].text.startsWith('-') || (wrapper === 'timeout' && /^\d/.test(words[index].text)))) {
+      index += WRAPPER_VALUES.has(words[index].text) ? 2 : 1;
+    }
+    return this.withoutPrefixes(words.slice(index));
+  }
+
+  label(word) {
+    const text = this.wordText(word);
+    return /[\ue000-\ue002]/.test(text) ? word.text.replaceAll('\u0000', '*').replace(EXPRESSION_RUN, '*') : text;
+  }
+
+  /** Words that a substitution such as $(cat file) reads. */
+  printedWords(word) {
+    return word.parts.flatMap((part) => (part.kind === 'substitution' ? part.tokens.filter((token) => token.type === 'word') : []));
+  }
+
+  runsFile(word) {
+    this.report(this.downloadOf(this.place(word)), this.label(word));
+  }
+
+  /** The program runs its input: "bash < file", "cat file | bash" and "source <(cat file)". */
+  runsInput(command, pipe, program) {
+    const words = [...command.input, ...pipe.flatMap((earlier) => [...earlier.words.slice(1), ...earlier.input])];
+    const source = words.find((word) => this.downloadOf(this.place(word)) !== undefined);
+    if (source !== undefined) this.report(this.downloadOf(this.place(source)), `${program} with ${this.label(source)}`);
+  }
+
+  readInterpreter(program, options, args, command, pipe, depth) {
+    for (let index = 0; index < args.length; index += 1) {
+      const text = this.wordText(args[index]);
+      if (options.code.test(text)) {
+        const code = args[index + 1];
+        if (code === undefined || !SHELLS.has(program)) return;
+        const printed = this.printedWords(code).find((word) => this.downloadOf(this.place(word)) !== undefined);
+        if (printed !== undefined) this.runsFile(printed);
+        else if (depth < MAX_NESTED_SHELLS) {
+          const { commandStart, folder } = this;
+          this.readScript(code.parts.map((part) => (part.kind === 'literal' ? part.text : part.kind === 'var' ? `\${${part.name}}` : UNKNOWN)).join(''), depth + 1, commandStart);
+          this.folder = folder;
+        }
+        return;
+      }
+      if (options.files.has(text)) {
+        if (args[index + 1] !== undefined) this.runsFile(args[index + 1]);
+        index += 1;
+      } else if (options.values.has(text)) index += 1;
+      else if (text === '-' || text === '-s') break;
+      else if (text === '--') {
+        if (args[index + 1] !== undefined) this.runsFile(args[index + 1]);
+        return;
+      } else if (!text.startsWith('-') && !text.startsWith('+')) {
+        this.runsFile(args[index]);
+        return;
+      }
+    }
+    this.runsInput(command, pipe, program);
+  }
+
+  readMake(program, args) {
+    let folder = this.folder;
+    const files = [];
+    for (let index = 0; index < args.length; index += 1) {
+      const text = this.wordText(args[index]);
+      const option = /^(?:(-C|-f)(.*)|(--directory|--file|--makefile)(?:=(.*))?)$/s.exec(text);
+      if (option === null) continue;
+      let value = option[1] === undefined ? option[4] : option[2] || undefined;
+      if (value === undefined && args[index + 1] !== undefined) value = this.wordText(args[(index += 1)]);
+      if (value === undefined) continue;
+      if (option[1] === '-C' || option[3] === '--directory') folder = toPlace(value, folder);
+      else files.push(value);
+    }
+    const download = files.map((file) => this.downloadOf(toPlace(file, folder))).find(Boolean) ?? (files.length === 0 ? this.downloadOf(folder) : undefined);
+    this.report(download, program);
+  }
+
+  readPackageManager(program, args) {
+    const manager = PACKAGE_MANAGERS[program];
+    let folder = this.folder;
+    let subcommand = null;
+    let installed;
+    for (let index = 0; index < args.length; index += 1) {
+      const text = this.wordText(args[index]);
+      if (text === '--') break;
+      const option = manager.folder.find((name) => text === name || text.startsWith(`${name}=`));
+      if (option !== undefined) {
+        const value = text === option ? this.wordText(args[(index += 1)] ?? { parts: [] }) : text.slice(option.length + 1);
+        folder = toPlace(value, this.folder);
+      } else if (text === '--ignore-scripts' || text === '--global' || text === '-g' || text === '--version' || text === '-v' || text === '--help') return;
+      else if (text.startsWith('-')) continue;
+      else if (subcommand === null) subcommand = text;
+      // A package file or folder from the artifact brings its own scripts.
+      else if (/^(?:i|install|add)$/.test(subcommand)) installed ??= this.downloadOf(this.place(args[index]));
+    }
+    if (subcommand === null ? manager.alone !== true : !manager.runs.test(subcommand)) return;
+    this.report(this.downloadOf(folder) ?? installed, subcommand === null ? program : `${program} ${subcommand}`);
+  }
+
+  /** gh run download <run-id> [--dir folder] */
+  readDownload(args) {
+    if (args[0]?.text !== 'run' || args[1]?.text !== 'download') return;
+    let folder = this.folder;
+    let untrusted = false;
+    for (let index = 2; index < args.length; index += 1) {
+      const text = this.wordText(args[index]);
+      if (text === '-D' || text === '--dir') folder = args[index + 1] === undefined ? null : this.place(args[(index += 1)]);
+      else if (text.startsWith('--dir=')) folder = toPlace(text.slice(6), this.folder);
+      else if (['-n', '--name', '-p', '--pattern', '-R', '--repo'].includes(text)) index += 1;
+      else if (!text.startsWith('-')) untrusted ||= this.namesTriggeringRun(args[index]);
+    }
+    if (untrusted) this.mark(folder, { offset: this.commandStart, run: this.step.run });
+  }
+
+  /** An archive from a marked folder marks the folder it is unpacked to. */
+  readUnpacking(program, args) {
+    const target = program === 'unzip' ? ['-d'] : ['-C', '--directory'];
+    let folder = this.folder;
+    let download;
+    for (let index = 0; index < args.length; index += 1) {
+      const text = this.wordText(args[index]);
+      if (target.includes(text)) folder = args[index + 1] === undefined ? null : this.place(args[(index += 1)]);
+      else if (text.startsWith('--directory=')) folder = toPlace(text.slice(12), this.folder);
+      else download ??= this.downloadOf(toPlace(text.replace(/^--file=/, ''), this.folder));
+    }
+    if (download === undefined || folder === null || this.downloadOf(folder) !== undefined) return;
+    const { line, column, offset, run } = download;
+    this.mark(folder, { line, column, offset, run });
+  }
+}
+
+function runsAfterWorkflow(root) {
+  return mapEntries(root, 'on').some((entry) => {
+    const value = resolveNode(entry.value);
+    const names = value?.kind === 'map' ? value.entries.map((item) => item.key) : value?.kind === 'seq' ? value.items : [entry.value];
+    return names.some((node) => lowerWord(scalarNode(node)) === 'workflow_run');
+  });
+}
+
+/**
+ * Commands that run a file from an artifact of the triggering run.
+ * @returns {{step: object, offset: number|null, label: string, overWorkspace: boolean, download: object}[]}
+ */
+export function collectArtifactExecution(model) {
+  const jobs = new Map();
+  for (const step of model.steps) {
+    if (step.jobNode === null || !runsAfterWorkflow(step.workflowNode)) continue;
+    if (!jobs.has(step.jobNode)) jobs.set(step.jobNode, []);
+    jobs.get(step.jobNode).push(step);
+  }
+  const findings = [];
+  for (const [jobNode, steps] of jobs) {
+    if (hasGuard(jobNode)) continue;
+    const reader = new JobReader(jobNode, steps[0].workflowNode);
+    for (const step of steps) reader.readStep(step);
+    findings.push(...reader.findings);
+  }
+  return findings;
+}
