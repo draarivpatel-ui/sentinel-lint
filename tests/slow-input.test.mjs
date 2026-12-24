@@ -89,6 +89,10 @@ const JOBS = 'on: push\npermissions: {}\njobs:\n';
 const MANY_NAMES = `x: &x {${numbered((i) => `A${i}: 1, `, HALF / 10)}}\n`;
 const RUN = `${HEAD}      - run: |\n          `;
 const TITLE = '${{ github.event.issue.title }}';
+const AFTER = 'on: workflow_run\npermissions: {}\njobs:\n';
+const RUN_ID = '${{ github.event.workflow_run.id }}';
+const ARTIFACT = `      - {uses: actions/download-artifact@v4, with: {run-id: "${RUN_ID}", path: d}}\n      - run: |\n          `;
+const afterArtifact = (script) => `${AFTER}  a:\n    steps:\n${ARTIFACT}${script}\n`;
 
 const LARGE_INPUTS = {
   'runner labels that double with every alias': [
@@ -127,6 +131,18 @@ const LARGE_INPUTS = {
   'indented here-documents that never end': ['Dockerfile', `FROM a\n${lines('RUN <<-a\n', 2 * HALF)}`],
   'digits before a here-document': ['Dockerfile', `FROM a\nRUN sh ${lines('1', 2 * HALF)} <<a\na\n`],
   'scripts in scripts': ['Dockerfile', `FROM a\nRUN curl ${lines('sh -c "sh -c \'', 2 * HALF)}\n`],
+  'many downloads and many commands in one job': [W, `${AFTER}  a:\n    steps:\n      - run: |\n${numbered((i) => `          gh run download ${RUN_ID} -D d${i}\n`, HALF / 70)}${numbered((i) => `          bash e${i}/a.sh\n`, HALF / 28)}`, true],
+  'many artifacts in many steps': [W, `${AFTER}  a:\n    steps:\n${numbered((i) => `      - {uses: actions/download-artifact@v4, with: {run-id: "${RUN_ID}", path: d${i}}}\n      - run: bash d${i}/a\n`, HALF / 60)}`],
+  'one long script in many steps after an artifact': [W, `x: &x "${lines('bash d/a;')}"\n${afterArtifact('ls')}${lines('      - {run: *x}\n')}`, true],
+  'folders that get deeper': [W, afterArtifact(lines('cd d;', 2 * HALF)), true],
+  'a variable that doubles': [W, afterArtifact(`X=d;${lines('X=$X$X;', 2000)}bash $X`)],
+  'one long chain of prefixes': [W, afterArtifact(`${lines('sudo env ')}d/a`), true],
+  'one long variable used many times': [W, afterArtifact(`X=${lines('d/', HALF / 2)};${lines('bash $X;', HALF / 2)}`), true],
+  'shells in one long pipe': [W, afterArtifact(`cat d/a ${lines('| bash ', 2 * HALF)}`), true],
+  'many jobs that need each other': [W, `${AFTER}${numbered((i) => `  j${i + 1}: {needs: [j${i}, j${i + 2}], steps: [{run: a}]}\n`, HALF / 50)}`],
+  'one list of needs for many jobs': [W, `x: &x [${lines('a, ')}]\n${AFTER}${numbered((i) => `  j${i}: {needs: *x, steps: [{run: a}]}\n`, HALF / 45)}`],
+  'one long condition for many steps': [W, `x: &x "${lines('(a||')}"\n${AFTER}  a:\n    steps:\n${lines('      - {run: a, if: *x}\n')}`],
+  'one env for many steps after an artifact': [W, `x: &x {${numbered((i) => `A${i}: 1, `, 1000)}}\n${AFTER}  a:\n    steps:\n${lines('      - {run: "bash $A1", env: *x}\n', 2000)}`],
   'regular expressions that never close': ['a.js', lines(' /[', 2 * HALF)],
 };
 
