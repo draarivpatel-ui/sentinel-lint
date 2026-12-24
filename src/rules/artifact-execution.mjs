@@ -16,6 +16,14 @@ import { lowerWord, mapEntries, resolveNode, scalarNode } from './yaml-reader.mj
 import { posixShellScope } from './workflow-steps.mjs';
 
 const MAX_NESTED_SHELLS = 3;
+// Longer values are treated as unknown, so repeated or doubling variables stay cheap.
+const MAX_TEXT = 4096;
+const MAX_SEGMENTS = 100;
+const MAX_CONDITION = 10_000;
+const MAX_NEEDS = 100_000;
+const MAX_FED_TOKENS = 1000;
+// All scripts of a file together. An alias can use one long script many times.
+const MAX_SCRIPT_CHARACTERS = 4_000_000;
 
 // Private characters stand for text that is not known here. A path can start
 // with the workspace, with a named place, or with something unknown.
@@ -25,6 +33,8 @@ const UNKNOWN = '\ue002';
 const FIRST_EXPRESSION = 0xe100;
 const LAST_EXPRESSION = 0xe7ff;
 const EXPRESSION_RUN = /([\ue100-\ue7ff])\1*/g;
+
+const LIMIT = { code: 'shell-parser-work-limit', message: 'scripts of this workflow are too long together; later ones were not searched for files from artifacts' };
 
 const REDIRECTIONS = new Set(['<', '>', '>>', '<<', '<<-', '>|', '<>', '<<<', '&>', '&>>']);
 const RESERVED = new Set(['then', 'do', 'else', 'elif', 'if', 'while', 'until', '!', 'time', '{', '}', 'done', 'fi', 'esac']);
@@ -63,8 +73,6 @@ const GUARD = new RegExp(
       `'${TRUSTED_EVENTS}'\\s*==\\s*${RUN}\\.event`,
       `${RUN}\\.head_repository\\.full_name\\s*==\\s*github\\.repository`,
       `github\\.repository\\s*==\\s*${RUN}\\.head_repository\\.full_name`,
-      `${RUN}\\.head_repository\\.fork\\s*==\\s*false`,
-      `!\\s*${RUN}\\.head_repository\\.fork`,
     ].join('|') +
     ')$',
   'i'
@@ -104,14 +112,57 @@ function isGuard(condition, depth = 0) {
   return GUARD.test(text);
 }
 
+/** Text of the conditions of a job or step. */
+function conditions(node) {
+  return mapEntries(node, 'if').map((entry) => scalarNode(entry.value)?.value.trim() ?? '');
+}
+
 function hasGuard(node) {
-  return mapEntries(node, 'if').some((entry) => {
-    const text = scalarNode(entry.value)?.value.trim() ?? '';
+  return conditions(node).some((text) => {
+    if (text.length > MAX_CONDITION) return false;
     const [found] = findExpressions(text);
     // Text around an expression makes the condition a string, which is always true.
     if (found === undefined) return isGuard(text);
     return found.start === 0 && found.end === text.length && isGuard(found.text);
   });
+}
+
+/** True when a job can run although a job it needs was skipped. */
+function runsAfterSkippedJobs(node) {
+  return conditions(node).some((text) => text.length > MAX_CONDITION || /\b(?:always|failure|cancelled)\s*\(/i.test(text.replace(/'[^']*'/g, "''")));
+}
+
+/**
+ * Names of the jobs that only run for trusted builds: by their own condition,
+ * or because they need such a job and GitHub skips them together with it.
+ */
+function guardedJobs(root) {
+  const nodes = new Map();
+  const dependents = new Map();
+  let needs = 0;
+  for (const jobs of mapEntries(root, 'jobs')) {
+    for (const job of resolveNode(jobs.value)?.entries ?? []) {
+      const name = scalarNode(job.key)?.value;
+      if (name === undefined) continue;
+      nodes.set(name, job.value);
+      const needed = resolveNode(mapEntries(job.value, 'needs').at(-1)?.value ?? null);
+      for (const item of needed?.kind === 'seq' ? needed.items : [needed]) {
+        needs += 1;
+        const other = scalarNode(item)?.value;
+        if (other === undefined || needs > MAX_NEEDS) break;
+        if (!dependents.has(other)) dependents.set(other, []);
+        dependents.get(other).push(name);
+      }
+    }
+  }
+  const guarded = new Set([...nodes.keys()].filter((name) => hasGuard(nodes.get(name))));
+  // A set also visits what is added on the way.
+  for (const name of guarded) {
+    for (const other of dependents.get(name) ?? []) {
+      if (!guarded.has(other) && !runsAfterSkippedJobs(nodes.get(other))) guarded.add(other);
+    }
+  }
+  return guarded;
 }
 
 function readsTriggeringRun(paths) {
@@ -144,62 +195,133 @@ function toPlace(text, folder) {
     if (segment !== '..') place.push(segment);
     else if (place.length === 1 || /[\ue001\ue002]/.test(place.at(-1))) return null;
     else place.pop();
+    if (place.length > MAX_SEGMENTS) return null;
   }
   return place;
 }
 
-function isInside(place, folder) {
-  return place !== null && folder.every((segment, index) => place[index] === segment);
+/** Marked folders as a tree, so a lookup only walks along the path and not over all downloads. */
+class MarkedFolders {
+  constructor() {
+    this.root = { children: new Map() };
+    this.time = 0;
+  }
+
+  nodeOf(folder) {
+    let node = this.root;
+    for (const segment of folder) {
+      if (!node.children.has(segment)) node.children.set(segment, { children: new Map(), markedAt: 0, cleanedAt: 0 });
+      node = node.children.get(segment);
+    }
+    return node;
+  }
+
+  mark(folder, download) {
+    const node = this.nodeOf(folder);
+    node.download = download;
+    node.markedAt = this.time += 1;
+  }
+
+  clean(folder) {
+    this.nodeOf(folder).cleanedAt = this.time += 1;
+  }
+
+  /** The newest download over a place, unless the place was cleaned after it. */
+  find(place) {
+    let node = this.root;
+    let newest;
+    let cleanedAt = 0;
+    for (const segment of place) {
+      node = node.children.get(segment);
+      if (node === undefined) break;
+      if (node.markedAt > (newest?.markedAt ?? 0)) newest = node;
+      cleanedAt = Math.max(cleanedAt, node.cleanedAt);
+    }
+    return newest !== undefined && newest.markedAt > cleanedAt ? newest.download : undefined;
+  }
+}
+
+/** Literal env values of a step, job or workflow, by name. Aliases share the result. */
+const ENV_NAMES = new WeakMap();
+const NO_ENV = { exact: new Map(), lower: new Map() };
+
+function envNames(node) {
+  const map = resolveNode(mapEntries(node, 'env').at(-1)?.value ?? null);
+  if (map?.kind !== 'map') return NO_ENV;
+  if (!ENV_NAMES.has(map)) {
+    const names = { exact: new Map(), lower: new Map() };
+    for (const entry of map.entries) {
+      const name = scalarNode(entry.key)?.value;
+      const value = scalarNode(entry.value)?.value;
+      if (name === undefined || value === undefined) continue;
+      names.exact.set(name, value);
+      names.lower.set(name.toLowerCase(), value);
+    }
+    ENV_NAMES.set(map, names);
+  }
+  return ENV_NAMES.get(map);
+}
+
+/** The working-directory that a job or workflow sets for its scripts. */
+function defaultFolder(node) {
+  for (const defaults of mapEntries(node, 'defaults')) {
+    for (const run of mapEntries(defaults.value, 'run')) {
+      const value = scalarNode(mapEntries(run.value, 'working-directory').at(-1)?.value ?? null)?.value;
+      if (value !== undefined) return value;
+    }
+  }
+  return undefined;
 }
 
 const placeText = (place) => (place === null ? UNKNOWN : place.join('/'));
 
 /** Follows the steps of one job. */
 class JobReader {
-  constructor(jobNode, workflowNode) {
-    this.jobNode = jobNode;
-    this.workflowNode = workflowNode;
-    /** Marked folders: { folder, cleaned, step position } */
-    this.downloads = [];
+  constructor(jobNode, workflow) {
+    this.workflow = workflow;
+    this.jobEnv = envNames(jobNode);
+    this.workflowEnv = workflow.env;
+    this.defaultFolder = defaultFolder(jobNode) ?? workflow.folder;
+    this.downloads = new MarkedFolders();
     this.downloadFolders = new Map();
     this.findings = [];
   }
 
   // Values ---------------------------------------------------------------
 
-  /** Literal env values of a step with those of its job and workflow. */
-  readEnv(step) {
-    this.env = new Map();
-    for (const node of [this.workflowNode, this.jobNode, step.node]) {
-      for (const env of mapEntries(node, 'env')) {
-        const map = resolveNode(env.value);
-        if (map?.kind !== 'map') continue;
-        for (const entry of map.entries) {
-          const name = scalarNode(entry.key)?.value;
-          const value = scalarNode(entry.value)?.value;
-          if (name !== undefined && value !== undefined) this.env.set(name, this.valueText(value));
-        }
-      }
+  /**
+   * Value of an env variable, or null. Level 0 is the step, 1 the job and 2 the
+   * workflow. A value can only use variables of the levels above its own.
+   */
+  envText(name, kind, level) {
+    for (let index = level; index < this.envs.length; index += 1) {
+      const value = this.envs[index][kind].get(name);
+      if (value !== undefined) return this.valueText(value, index + 1);
     }
+    return null;
   }
 
   /** What an expression stands for, as far as it matters for a path. */
-  expressionText(expression) {
+  expressionText(expression, level = 0) {
+    if (expression.length > MAX_TEXT) return UNKNOWN;
     const name = expression.replace(/\s+/g, '').toLowerCase();
     if (name === 'github.workspace') return WORKSPACE;
     if (name.startsWith('env.')) {
-      for (const [key, value] of this.env ?? []) if (key.toLowerCase() === name.slice(4)) return value;
+      const value = this.envText(name.slice(4), 'lower', level);
+      if (value !== null) return value;
     }
     const output = /^steps\.([\w-]+)\.outputs\.download-path$/.exec(name);
     if (output !== null && this.downloadFolders.has(output[1])) return placeText(this.downloadFolders.get(output[1]));
     return NAMED + name.replaceAll('/', '|');
   }
 
-  valueText(value) {
+  valueText(value, level = 0) {
+    if (value.length > MAX_TEXT) return UNKNOWN;
     let text = '';
     let copied = 0;
     for (const found of findExpressions(value)) {
-      text += value.slice(copied, found.start) + this.expressionText(found.text);
+      text += value.slice(copied, found.start) + this.expressionText(found.text, level);
+      if (text.length > MAX_TEXT) return UNKNOWN;
       copied = found.end;
     }
     return (text + value.slice(copied)).trim();
@@ -207,7 +329,8 @@ class JobReader {
 
   variableText(name) {
     if (this.variables.has(name)) return this.variables.get(name);
-    if (this.env.has(name)) return this.env.get(name);
+    const value = this.envText(name, 'exact', 0);
+    if (value !== null) return value;
     if (name === 'GITHUB_WORKSPACE') return WORKSPACE;
     if (name === 'RUNNER_TEMP') return `${NAMED}runner.temp`;
     if (name === 'HOME') return `${NAMED}home`;
@@ -227,6 +350,7 @@ class JobReader {
       } else {
         text += UNKNOWN;
       }
+      if (text.length > MAX_TEXT) return UNKNOWN;
     }
     return from === 0 ? text : text.slice(from);
   }
@@ -247,13 +371,12 @@ class JobReader {
   // Marked folders -------------------------------------------------------
 
   mark(folder, position) {
-    if (folder !== null) this.downloads.push({ folder, cleaned: [], ...position });
+    if (folder !== null) this.downloads.mark(folder, { folder, ...position });
   }
 
   /** The download that a file or folder comes from. */
   downloadOf(place) {
-    if (place === null) return undefined;
-    return this.downloads.find((download) => isInside(place, download.folder) && !download.cleaned.some((folder) => isInside(place, folder)));
+    return place === null ? undefined : this.downloads.find(place);
   }
 
   place(word) {
@@ -270,7 +393,7 @@ class JobReader {
   readStep(step) {
     this.step = step;
     this.scope = step.scope;
-    this.readEnv(step);
+    this.envs = [envNames(step.node), this.jobEnv, this.workflowEnv];
     this.folder = [WORKSPACE];
     const guarded = hasGuard(step.node);
     if (step.uses !== null) {
@@ -288,16 +411,8 @@ class JobReader {
 
   workingFolder(step) {
     const own = scalarNode(mapEntries(step.node, 'working-directory').at(-1)?.value ?? null)?.value;
-    if (own !== undefined) return toPlace(this.valueText(own), this.folder);
-    for (const node of [this.jobNode, this.workflowNode]) {
-      for (const defaults of mapEntries(node, 'defaults')) {
-        for (const run of mapEntries(defaults.value, 'run')) {
-          const value = scalarNode(mapEntries(run.value, 'working-directory').at(-1)?.value ?? null)?.value;
-          if (value !== undefined) return toPlace(this.valueText(value), this.folder);
-        }
-      }
-    }
-    return this.folder;
+    const text = own ?? this.defaultFolder;
+    return text === undefined ? this.folder : toPlace(this.valueText(text), this.folder);
   }
 
   readAction(step, guarded) {
@@ -313,9 +428,7 @@ class JobReader {
     } else if (action === 'actions/checkout') {
       // A checkout cleans its folder first, unless it is told not to or may be skipped.
       const keeps = /^false$/i.test((input('clean') ?? '').trim()) || mapEntries(step.node, 'if').length > 0;
-      if (keeps || folder === null) return;
-      this.downloads = this.downloads.filter((download) => !isInside(download.folder, folder));
-      for (const download of this.downloads) if (isInside(folder, download.folder)) download.cleaned.push(folder);
+      if (!keeps && folder !== null) this.downloads.clean(folder);
     } else if (!guarded && (step.uses.startsWith('./') || step.uses.startsWith('../'))) {
       const download = this.downloadOf(toPlace(step.uses, this.folder));
       if (download === undefined) return;
@@ -328,6 +441,11 @@ class JobReader {
 
   /** Read a script. `fixedStart` is where a script inside a string is reported. */
   readScript(script, depth, fixedStart) {
+    this.workflow.unread -= script.length;
+    if (this.workflow.unread < 0) {
+      this.workflow.diagnostics.set(LIMIT.code, LIMIT);
+      return;
+    }
     let text = script;
     if (depth === 0) {
       let masked = '';
@@ -343,7 +461,9 @@ class JobReader {
     }
     const shell = posixShellScope(this.step).shell ?? 'bash';
     // Bodies of here-documents are data, and this reader leaves them out.
-    this.readTokens(analyzeShellTaint(text, [], { shell }).tokens, depth, depth === 0 ? null : fixedStart);
+    const { tokens, diagnostics } = analyzeShellTaint(text, [], { shell });
+    for (const diagnostic of diagnostics) this.workflow.diagnostics.set(diagnostic.code, diagnostic);
+    this.readTokens(tokens, depth, depth === 0 ? null : fixedStart);
   }
 
   readTokens(tokens, depth, fixedStart) {
@@ -401,7 +521,9 @@ class JobReader {
         finish(false);
         ({ command, pipe, folder: this.folder } = group);
         // "source <(cat file)" runs what the group prints.
-        if (group.feeds) command.input.push(...tokens.slice(group.from, index).filter((item) => item.type === 'word'));
+        if (group.feeds && index - group.from <= MAX_FED_TOKENS) {
+          command.input.push(...tokens.slice(group.from, index).filter((item) => item.type === 'word'));
+        }
       } else {
         finish(operator === '|' || operator === '|&');
       }
@@ -460,32 +582,32 @@ class JobReader {
   withoutPrefixes(words) {
     let index = 0;
     let declares = false;
-    for (; index < words.length; index += 1) {
+    while (index < words.length) {
       const text = words[index].text;
       const assignment = assignmentInfo(words[index]);
+      index += 1;
       if (assignment !== null) {
-        const value = this.wordText(words[index], assignment.name.length + (assignment.appends ? 2 : 1));
+        const value = this.wordText(words[index - 1], assignment.name.length + (assignment.appends ? 2 : 1));
         // "NAME=value program" sets it for that program only, which is close enough here.
         this.variables.set(assignment.name, value);
-        if (this.namesTriggeringRun(words[index])) this.runVariables.add(assignment.name);
+        if (this.namesTriggeringRun(words[index - 1])) this.runVariables.add(assignment.name);
         else this.runVariables.delete(assignment.name);
-      } else if (DECLARATIONS.has(text)) declares = true;
-      else if (!RESERVED.has(text)) break;
+      } else if (DECLARATIONS.has(text)) {
+        declares = true;
+      } else if (WRAPPERS.has(text)) {
+        while (index < words.length && (words[index].text.startsWith('-') || (text === 'timeout' && /^\d/.test(words[index].text)))) {
+          index += WRAPPER_VALUES.has(words[index].text) ? 2 : 1;
+        }
+      } else if (text === 'for') {
+        // The first item stands for all of them.
+        const [name, , item] = words.slice(index, index + 3);
+        if (name !== undefined && item !== undefined) this.variables.set(name.text, this.wordText(item));
+        return [];
+      } else if (!RESERVED.has(text)) {
+        return declares ? [] : words.slice(index - 1);
+      }
     }
-    if (declares) return [];
-    if (words[index]?.text === 'for') {
-      // The first item stands for all of them.
-      const [name, , item] = words.slice(index + 1);
-      if (name !== undefined && item !== undefined) this.variables.set(name.text, this.wordText(item));
-      return [];
-    }
-    if (!WRAPPERS.has(words[index]?.text)) return words.slice(index);
-    const wrapper = words[index].text;
-    index += 1;
-    while (index < words.length && (words[index].text.startsWith('-') || (wrapper === 'timeout' && /^\d/.test(words[index].text)))) {
-      index += WRAPPER_VALUES.has(words[index].text) ? 2 : 1;
-    }
-    return this.withoutPrefixes(words.slice(index));
+    return [];
   }
 
   label(word) {
@@ -507,6 +629,8 @@ class JobReader {
     const words = [...command.input, ...pipe.flatMap((earlier) => [...earlier.words.slice(1), ...earlier.input])];
     const source = words.find((word) => this.downloadOf(this.place(word)) !== undefined);
     if (source !== undefined) this.report(this.downloadOf(this.place(source)), `${program} with ${this.label(source)}`);
+    // What comes out of the program is its own output and no longer the file.
+    pipe.length = 0;
   }
 
   readInterpreter(program, options, args, command, pipe, depth) {
@@ -621,21 +745,29 @@ function runsAfterWorkflow(root) {
 
 /**
  * Commands that run a file from an artifact of the triggering run.
- * @returns {{step: object, offset: number|null, label: string, overWorkspace: boolean, download: object}[]}
+ * @returns {{
+ *   findings: {step: object, offset: number|null, label: string, overWorkspace: boolean, download: object}[],
+ *   diagnostics: {code: string, message: string}[],
+ * }}
  */
 export function collectArtifactExecution(model) {
-  const jobs = new Map();
+  const workflows = new Map();
   for (const step of model.steps) {
-    if (step.jobNode === null || !runsAfterWorkflow(step.workflowNode)) continue;
-    if (!jobs.has(step.jobNode)) jobs.set(step.jobNode, []);
-    jobs.get(step.jobNode).push(step);
+    if (step.jobNode === null) continue;
+    const root = step.workflowNode;
+    if (!workflows.has(root)) {
+      const runs = runsAfterWorkflow(root);
+      workflows.set(root, runs ? { env: envNames(root), folder: defaultFolder(root), guarded: guardedJobs(root), jobs: new Map(), diagnostics: new Map(), unread: MAX_SCRIPT_CHARACTERS } : null);
+    }
+    const workflow = workflows.get(root);
+    if (workflow === null || workflow.guarded.has(step.jobName)) continue;
+    // By name, because two jobs can share one node through an alias.
+    if (!workflow.jobs.has(step.jobName)) workflow.jobs.set(step.jobName, new JobReader(step.jobNode, workflow));
+    workflow.jobs.get(step.jobName).readStep(step);
   }
-  const findings = [];
-  for (const [jobNode, steps] of jobs) {
-    if (hasGuard(jobNode)) continue;
-    const reader = new JobReader(jobNode, steps[0].workflowNode);
-    for (const step of steps) reader.readStep(step);
-    findings.push(...reader.findings);
-  }
-  return findings;
+  const read = [...workflows.values()].filter((workflow) => workflow !== null);
+  return {
+    findings: read.flatMap((workflow) => [...workflow.jobs.values()].flatMap((reader) => reader.findings)),
+    diagnostics: read.flatMap((workflow) => [...workflow.diagnostics.values()]),
+  };
 }
