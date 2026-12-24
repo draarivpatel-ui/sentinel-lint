@@ -187,6 +187,35 @@ test('k8s/host-network-enabled reads flow mappings and List items', async (t) =>
   assert.deepEqual(await hostPositions(t, list), [[8, 5]]);
 });
 
+test('k8s/host-network-enabled reads the items of a one line List', async (t) => {
+  const items = [
+    '{kind: Pod, spec: {hostNetwork: true}}',
+    '{kind: ConfigMap, spec: {hostIPC: true}}',
+    '{kind: Pod, spec: {hostPID: false, hostIPC: true}}',
+  ];
+  const line = `items: [${items.join(', ')}] # two pods`;
+  assert.deepEqual(await hostPositions(t, `kind: List\n${line}\n`), [
+    [2, line.indexOf('hostNetwork') + 1],
+    [2, line.lastIndexOf('hostIPC') + 1],
+  ]);
+  assert.deepEqual(await hostPositions(t, `kind: Pod\n${line}\n`), []);
+});
+
+test('k8s/host-network-enabled looks through anchors and boolean tags', async (t) => {
+  const text = [
+    'kind: Pod',
+    'spec:',
+    '  hostNetwork: &enabled true',
+    '  hostPID: !!bool true',
+    '  hostIPC: !!str true',
+    '---',
+    'kind: Pod',
+    'spec: { hostNetwork: &on !!bool true, hostPID: &off false, hostIPC: "true" }',
+    '',
+  ].join('\n');
+  assert.deepEqual(await hostPositions(t, text), [[3, 3], [4, 3], [8, 9]]);
+});
+
 test('k8s/host-network-enabled stays fast on an unclosed quote full of backslashes', async (t) => {
   const slashes = '\\'.repeat(5000);
   const text = `kind: Pod\nspec: { a: "${slashes}\n---\nkind: Pod\nspec: { a: '${slashes}', hostPID: true }\n`;

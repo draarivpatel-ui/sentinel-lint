@@ -118,6 +118,27 @@ const POD_SPEC_PATHS = new Map([
 const FLOW_TOKEN_RE =
   /"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[{}[\],]|(?<=["']):|:(?=$|[\s{}[\],])|[^{}[\],:"'\s](?:[^{}[\],:]|:(?!$|[\s{}[\],]))*/g;
 
+// An anchor or a boolean tag in front of a value does not change the value.
+const BOOLEAN_PROPERTIES_RE = /^(?:(?:&\S+|!!bool)\s+)+/;
+
+/** The items of a one line flow sequence, with the offset of each in the value. */
+function flowSequenceItems(value) {
+  const items = [];
+  let depth = 0;
+  let start = 1;
+  for (const match of value.matchAll(FLOW_TOKEN_RE)) {
+    const token = match[0];
+    if (token === '{' || token === '[') depth += 1;
+    else if (token === '}' || token === ']') depth -= 1;
+    if (depth === 0 || (token === ',' && depth === 1)) {
+      items.push({ text: value.slice(start, match.index), offset: start });
+      start = match.index + 1;
+    }
+    if (depth === 0) break;
+  }
+  return items;
+}
+
 /** Keys and scalar values of a one line flow mapping, with their parent keys. */
 function flowEntries(value) {
   const entries = [];
@@ -167,8 +188,9 @@ export const hostNetworkEnabledRule = defineRule({
     let enabled = [];
     let item = 0;
 
-    const record = (parents, key, value, line, column) => {
+    const record = (parents, key, raw, line, column) => {
       const path = parents.join('.');
+      const value = raw.replace(BOOLEAN_PROPERTIES_RE, '');
       if (key === 'kind' && (path === '' || path === 'items')) {
         kinds.set(path === '' ? 0 : item, yamlScalar(value));
       } else if (HOST_NAMESPACE_KEYS.has(key) && /^true$/i.test(value)) {
@@ -226,9 +248,17 @@ export const hostNetworkEnabledRule = defineRule({
       }
       if (/^[|>][-+0-9]*$/.test(node.value.trim())) {
         index = findYamlScalarBlockEnd(lines, index, node.scalarBaseIndent);
-      } else if (node.value.startsWith('{')) {
-        for (const entry of flowEntries(node.value)) {
-          record([...parents, ...entry.parents], entry.key, entry.value, index + 1, node.valueStart + entry.offset + 1);
+        continue;
+      }
+      // Each item of a one line list has its own kind, like the items of a block list.
+      const isItems = parents.length === 1 && node.key === 'items' && node.value.startsWith('[');
+      const parts = isItems ? flowSequenceItems(node.value) : [{ text: node.value, offset: 0 }];
+      for (const part of parts) {
+        if (isItems) item += 1;
+        if (!part.text.trimStart().startsWith('{')) continue;
+        for (const entry of flowEntries(part.text)) {
+          const column = node.valueStart + part.offset + entry.offset + 1;
+          record([...parents, ...entry.parents], entry.key, entry.value, index + 1, column);
         }
       }
     }
