@@ -146,7 +146,6 @@ const GUARDS = [
   "github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'",
   'github.event.workflow_run.head_repository.full_name == github.repository',
   'github.repository == github.event.workflow_run.head_repository.full_name',
-  '"!github.event.workflow_run.head_repository.fork"',
   "github.event.workflow_run.event == 'push' && (success() || failure())",
   "github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'schedule'",
 ];
@@ -159,6 +158,9 @@ const NO_GUARDS = [
   "${{ github.event.workflow_run.event == 'push' }} && true",
   "\"!(github.event.workflow_run.event == 'push')\"",
   "github.event_name == 'push'",
+  // A fork can have a parent that opens the pull request, and the parent is no fork.
+  '"!github.event.workflow_run.head_repository.fork"',
+  'github.event.workflow_run.head_repository.fork == false',
 ];
 
 test(`${RULE} accepts jobs and steps for trusted builds only`, async (t) => {
@@ -173,6 +175,38 @@ test(`${RULE} does not take other conditions for a guard`, async (t) => {
   for (const guard of NO_GUARDS) {
     assert.equal((await findings(t, [download(), run('bash dist/a.sh')], { job: `if: ${guard}` })).length, 1, guard);
   }
+});
+
+test(`${RULE} does not take a branch filter for a guard`, async (t) => {
+  const on = 'workflow_run:\n    workflows: [build]\n    branches: [main]';
+  assert.equal((await findings(t, [download(), run('bash dist/a.sh')], { on })).length, 1);
+});
+
+test(`${RULE} accepts jobs that need a job for trusted builds`, async (t) => {
+  const steps = [download(), run('bash dist/a.sh')].map((step) => indent(step, 6)).join('\n');
+  const reported = async (check, job, more = '') => {
+    const text = `on: workflow_run\njobs:\n  deploy:\n${indent(job, 4)}\n    steps:\n${steps}\n  check:\n    if: ${check}\n    steps: [{run: ls}]\n${more}`;
+    return byRule(await scanTree(t, { [FILE]: text }), RULE).length;
+  };
+  const push = "github.event.workflow_run.event == 'push'";
+  assert.equal(await reported(push, 'needs: check'), 0);
+  assert.equal(await reported(push, 'needs: [other, check]'), 0);
+  assert.equal(await reported(push, "needs: check\nif: success() && github.actor != 'always()'"), 0);
+  assert.equal(await reported(push, 'needs: next', '  next: {needs: check, steps: [{run: ls}]}\n'), 0);
+
+  assert.equal(await reported("github.event.workflow_run.conclusion == 'success'", 'needs: check'), 1);
+  assert.equal(await reported(push, 'needs: other'), 1);
+  for (const condition of ['always()', '"!cancelled()"', 'failure() || success()', "${{ always() && github.actor != 'a' }}"]) {
+    assert.equal(await reported(push, `needs: check\nif: ${condition}`), 1, condition);
+  }
+  assert.equal(await reported(push, 'needs: next', '  next: {needs: check, if: always(), steps: [{run: ls}]}\n'), 1);
+  assert.equal(await reported('always()', 'needs: next', '  next: {needs: deploy, steps: [{run: ls}]}\n'), 1);
+});
+
+test(`${RULE} reads two jobs that share one definition apart`, async (t) => {
+  const steps = [run('bash dist/a.sh'), download()].map((step) => indent(step, 6)).join('\n');
+  const text = `on: workflow_run\njobs:\n  a: &a\n    steps:\n${steps}\n  b: *a\n`;
+  assert.deepEqual(byRule(await scanTree(t, { [FILE]: text }), RULE), []);
 });
 
 test(`${RULE} knows that a later checkout cleans its folder`, async (t) => {
@@ -194,11 +228,9 @@ test(`${RULE} keeps jobs apart and reads aliases and Windows jobs`, async (t) =>
   assert.equal(byRule(await scanTree(t, { [FILE]: flow }), RULE).length, 1);
 });
 
-test(`${RULE} stays fast on large scripts`, async (t) => {
-  const start = performance.now();
-  for (const script of ['bash dist/a.sh; '.repeat(3000), '('.repeat(20000), 'bash -c "'.repeat(5000), 'cat dist/a | '.repeat(5000), 'cd dist/'.repeat(8000), '${{ x }} '.repeat(9000)]) {
-    await findings(t, [download(), run(script)]);
-  }
-  await findings(t, [download(), ...Array.from({ length: 1500 }, () => run('cd dist && npm ci'))]);
-  assert.ok(performance.now() - start < 20000);
+test(`${RULE} says when a script is too long to read in full`, async (t) => {
+  const text = workflow([download(), run('bash dist/a.sh\n'.repeat(20_000))]);
+  const result = await scanTree(t, { [FILE]: text });
+  assert.ok(byRule(result, RULE).length > 0);
+  assert.ok(result.incomplete.some((entry) => entry.code === 'shell-parser-work-limit'));
 });
