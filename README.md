@@ -26,7 +26,7 @@ sentinel-lint finds the security mistakes that hide in configuration: GitHub
 Actions workflows, MCP manifests, AI agent instruction files, Dockerfiles and
 Compose files. It tells you what is wrong, where it is and how to fix it.
 
-It ships **41 security rules**, runs offline and has no runtime dependencies.
+It ships **42 security rules**, runs offline and has no runtime dependencies.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/draarivpatel-ui/sentinel-lint/main/.github/assets/demo.png" width="820" alt="sentinel-lint scanning the bundled vulnerable example and reporting one critical, two error and one warning finding">
@@ -84,7 +84,7 @@ To see findings in the Security tab of your repository, follow the
 | GitHub Actions | 8 | Script injection, unpinned actions, `write-all` tokens, fork code in `pull_request_target` |
 | AI agent instructions | 4 | Hidden Unicode, remote shell installers, instructions that leak keys |
 | Containers | 8 | Root users, privileged mode, mounted Docker sockets, secrets in image layers, `curl` piped to a shell |
-| Kubernetes | 2 | Privileged containers and host namespaces in manifests and Helm charts |
+| Kubernetes | 3 | Privileged containers, privilege escalation and host namespaces in manifests and Helm charts |
 | CircleCI | 1 | Orbs on `volatile`, major-only or missing versions |
 | MCP manifests | 8 | Plaintext credentials, unpinned packages, whole-disk file access |
 | Source hygiene | 6 | Committed tokens and `.env` files, `eval`, unsafe HTML, shell injection |
@@ -92,7 +92,7 @@ To see findings in the Security tab of your repository, follow the
 | Attack chains | 1 | Weak CI combined with risky agent or MCP settings in one repository |
 
 <details>
-<summary><b>See all 41 rules</b></summary>
+<summary><b>See all 42 rules</b></summary>
 
 | Rule | Severity | Catches |
 | ---- | -------- | ------- |
@@ -118,6 +118,7 @@ To see findings in the Security tab of your repository, follow the
 | [`container/docker-socket-mount`](docs/rules.md#containerdocker-socket-mount) | critical | Compose service mounts `/var/run/docker.sock` |
 | [`k8s/privileged-container`](docs/rules.md#k8sprivileged-container) | critical | Kubernetes container sets `privileged: true` or passes `--privileged` |
 | [`k8s/host-network-enabled`](docs/rules.md#k8shost-network-enabled) | error | Kubernetes pod spec sets `hostNetwork`, `hostPID` or `hostIPC` to `true` |
+| [`k8s/allow-privilege-escalation`](docs/rules.md#k8sallow-privilege-escalation) | error | Kubernetes container security context sets `allowPrivilegeEscalation: true` |
 | [`circleci/mutable-orb`](docs/rules.md#circlecimutable-orb) | warning | CircleCI orb on `volatile`, a major-only version or no version |
 | [`mcp/plaintext-secret`](docs/rules.md#mcpplaintext-secret) | critical | Literal credential in an MCP manifest |
 | [`mcp/cross-server-toxic-flow`](docs/rules.md#mcpcross-server-toxic-flow) | error | External content MCP server shares a client with an unmitigated privileged server |

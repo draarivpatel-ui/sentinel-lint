@@ -516,6 +516,33 @@ so a templated value or `kind` is not reported. It does not resolve aliases, and
 it does not follow a flow mapping written over several lines or one that wraps a
 whole document. Other kinds, including custom resources, are ignored.
 
+## k8s/allow-privilege-escalation
+
+- Severity: error
+- CWE: CWE-250
+- Files: `*.yaml` and `*.yml` under a `k8s/`, `manifests/`, `deploy/` or `charts/` directory
+
+Reports explicit `allowPrivilegeEscalation: true` in a container `securityContext`
+for `Pod`, `Deployment`, `DaemonSet`, `StatefulSet`, `Job` and `CronJob`,
+including items of a `List`. Covers `containers`, `initContainers` and
+`ephemeralContainers`. Set the value to `false` to prevent child processes from
+gaining privileges through setuid binaries or file capabilities.
+
+```yaml
+kind: Pod
+spec:
+  containers:
+  - name: app
+    securityContext:
+      allowPrivilegeEscalation: true # finding; set to false to harden
+```
+
+A missing value or `allowPrivilegeEscalation: false` stays clean. Quoted strings,
+comments, block scalar text and keys outside container security contexts are
+ignored. Literal block YAML and one line flow collections are supported; Helm
+expressions, aliases, multiline flow collections and whole-document flow
+mappings are not resolved. The rule reports at most 100 findings per file.
+
 ## circleci/mutable-orb
 
 - Severity: warning

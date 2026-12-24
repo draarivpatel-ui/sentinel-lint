@@ -285,3 +285,90 @@ test('k8s/host-network-enabled ignores the keys outside a pod spec', async (t) =
   assert.deepEqual(await hostPositions(t, text), []);
   assert.deepEqual(await hostPositions(t, 'kind: Pod\nspec:\n  hostNetwork: true\n', 'config/pod.yaml'), []);
 });
+
+const ESCALATION_RULE = 'k8s/allow-privilege-escalation';
+
+async function escalationFindings(t, text, file = 'k8s/workload.yaml') {
+  return byRule(await scanTree(t, { [file]: text }), ESCALATION_RULE);
+}
+
+test('k8s/allow-privilege-escalation flags container security contexts in every workload', async (t) => {
+  for (const kind of ['Pod', 'Deployment', 'DaemonSet', 'StatefulSet', 'Job', 'CronJob']) {
+    const keys = kind === 'Pod' ? ['spec'] : kind === 'CronJob'
+      ? ['spec', 'jobTemplate', 'spec', 'template', 'spec'] : ['spec', 'template', 'spec'];
+    for (const container of ['containers', 'initContainers', 'ephemeralContainers']) {
+      const lines = keys.map((key, index) => `${'  '.repeat(index)}${key}:`);
+      const indent = '  '.repeat(keys.length);
+      lines.push(`${indent}${container}:`, `${indent}- name: app`, `${indent}  securityContext:`,
+        `${indent}    allowPrivilegeEscalation: true # temporary`);
+      // Kinds can appear after their spec.
+      const text = [...lines, `kind: ${kind}`, ''].join('\n');
+      const found = await escalationFindings(t, text);
+      assert.equal(found.length, 1, `${kind}/${container}`);
+      assert.equal(found[0].line, lines.length);
+      assert.equal(found[0].column, indent.length + 5);
+      assert.equal(found[0].severity, 'error');
+      assert.equal(found[0].cwe, 'CWE-250');
+      assert.match(found[0].message, /allowPrivilegeEscalation: false/);
+    }
+  }
+});
+
+test('k8s/allow-privilege-escalation reads flow mappings, Helm and List items', async (t) => {
+  const flow = 'spec: {containers: [{name: app, securityContext: {allowPrivilegeEscalation: true}}]}';
+  const found = await escalationFindings(t, `kind: Pod\n${flow}\n`);
+  assert.deepEqual(found.map((f) => [f.line, f.column]), [[2, flow.indexOf('allowPrivilegeEscalation') + 1]]);
+  const sequence = '  containers: [{securityContext: {allowPrivilegeEscalation: true}}, {securityContext: {allowPrivilegeEscalation: true}}]';
+  assert.deepEqual((await escalationFindings(t, `kind: Pod\nspec:\n${sequence}\n`)).map((f) => f.column),
+    [sequence.indexOf('allowPrivilegeEscalation') + 1, sequence.lastIndexOf('allowPrivilegeEscalation') + 1]);
+  const text = [
+    'kind: List', 'items:', '- kind: Pod', '  spec:', '    containers:',
+    '    - securityContext:', '{{- if .Values.debug }}', '        allowPrivilegeEscalation: !!bool true',
+    '{{- end }}', '---', 'kind: ConfigMap', 'spec:', '  containers:',
+    '  - securityContext: {allowPrivilegeEscalation: true}', '',
+  ].join('\n');
+  assert.deepEqual((await escalationFindings(t, text)).map((f) => [f.line, f.column]), [[8, 9]]);
+});
+
+test('k8s/allow-privilege-escalation separates inline List items and quoted keys', async (t) => {
+  const spec = '{containers: [{securityContext: {"allowPrivilegeEscalation": true}}]}';
+  const line = `items: [{kind: Pod, spec: ${spec}}, {kind: ConfigMap, spec: ${spec}}]`;
+  assert.deepEqual((await escalationFindings(t, `kind: List\n${line}\n`)).map((f) => [f.line, f.column]),
+    [[2, line.indexOf('"allowPrivilegeEscalation"') + 1]]);
+  assert.deepEqual(await escalationFindings(t, pod([
+    '      securityContext: {example: "allowPrivilegeEscalation: true", allowPrivilegeEscalation: "true"}',
+  ])), []);
+});
+
+test('k8s/allow-privilege-escalation accepts hardened, missing and string values', async (t) => {
+  for (const value of ['false', '"true"', "'true'", '!!str true', '{{ .Values.escalation }}']) {
+    assert.deepEqual(await escalationFindings(t, pod([
+      '      securityContext:', `        allowPrivilegeEscalation: ${value}`,
+      '        # allowPrivilegeEscalation: true',
+    ])), [], value);
+  }
+  assert.deepEqual(await escalationFindings(t, pod(['      image: app:1.0.0'])), []);
+});
+
+test('k8s/allow-privilege-escalation ignores strings and keys outside container securityContext', async (t) => {
+  const text = pod([
+    '      allowPrivilegeEscalation: true',
+    '      env:', '      - name: EXAMPLE', '        value: "allowPrivilegeEscalation: true"',
+    '      securityContext:', '        example: {allowPrivilegeEscalation: true}',
+    '      args:', '      - |', '        securityContext:', '          allowPrivilegeEscalation: true',
+    '  securityContext:', '    allowPrivilegeEscalation: true',
+    'metadata:', '  annotations:', '    securityContext: {allowPrivilegeEscalation: true}',
+  ]);
+  assert.deepEqual(await escalationFindings(t, text), []);
+  assert.deepEqual(await escalationFindings(t, 'kind: ConfigMap\ndata:\n  example: |\n    kind: Pod\n    spec: {containers: [{securityContext: {allowPrivilegeEscalation: true}}]}\n'), []);
+  assert.deepEqual(await escalationFindings(t, 'kind: Pod\nspec:\n  containers:\n    securityContext:\n      allowPrivilegeEscalation: true\n'), []);
+});
+
+test('k8s/allow-privilege-escalation uses manifest globs and caps findings', async (t) => {
+  const text = pod(['      securityContext: {allowPrivilegeEscalation: true}']);
+  for (const file of ['k8s/a.yml', 'ops/manifests/a.yaml', 'deploy/prod/a.yaml', 'charts/app/templates/a.yaml']) {
+    assert.equal((await escalationFindings(t, text, file)).length, 1, file);
+  }
+  assert.deepEqual(await escalationFindings(t, text, 'config/a.yaml'), []);
+  assert.equal((await escalationFindings(t, Array(105).fill(text).join('---\n'))).length, 100);
+});
