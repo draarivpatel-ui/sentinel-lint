@@ -13,6 +13,7 @@ import { describeExpression, findExpressions } from './expressions.mjs';
 import { collectShellUnits, scriptLines } from './run-script.mjs';
 import { mapEntries, resolveNode, scalarNode as yamlScalarNode, scalarOffset } from './yaml-reader.mjs';
 import { describeScript, posixShellScope, readWorkflow, reportWorkflowDiagnostics, sourcePositionAt } from './workflow-steps.mjs';
+import { analyzeWorkflowOutputs, buildOutputEvidence } from './workflow-outputs.mjs';
 
 const WORKFLOW_GLOBS = [
   '.github/workflows/*.yml',
@@ -177,6 +178,10 @@ const expressionDataflow = defineRule({
   check(ctx) {
     const model = readWorkflow(ctx.text);
     reportWorkflowDiagnostics(ctx, model);
+    const outputs = analyzeWorkflowOutputs(model, ctx.path);
+    for (const diagnostic of outputs.diagnostics) {
+      ctx.diagnostic?.(diagnostic.code, diagnostic.message);
+    }
     const findings = [];
     const analyzed = new Set();
 
@@ -186,12 +191,19 @@ const expressionDataflow = defineRule({
       if (!posix) continue;
 
       const tainted = [];
+      const outputRecordByName = new Map();
       const seenNames = new Set();
       for (const entry of step.env) {
         if (seenNames.has(entry.name)) continue;
         if (!step.scope.get(entry.name.toLowerCase())?.untrusted) continue;
         seenNames.add(entry.name);
         tainted.push(entry);
+      }
+      for (const { entry, record } of outputs.stepEnvTaint(step)) {
+        if (seenNames.has(entry.name)) continue;
+        seenNames.add(entry.name);
+        tainted.push(entry);
+        outputRecordByName.set(entry.name, record);
       }
       if (tainted.length === 0) continue;
       // GitHub runs a step without a shell setting in sh when the job has a container.
@@ -254,15 +266,18 @@ const expressionDataflow = defineRule({
           message = `Tainted step env variable "${sourceEnv}" assigned from an untrusted GitHub event expression is expanded without double quotes in this shell script. Word splitting and globbing can alter command arguments or paths, so use "$${sourceEnv}" as data or pass it to a non-shell API.`;
         }
 
-        const related = [
-          {
-            file: ctx.path,
-            line: env.line,
-            column: env.column,
-            message: 'step env assignment evidence',
-            kind: 'actions/env-assignment',
-          },
-        ];
+        const outputRecord = outputRecordByName.get(sourceEnv);
+        const related = outputRecord !== undefined
+          ? buildOutputEvidence(outputRecord, ctx.path)
+          : [
+            {
+              file: ctx.path,
+              line: env.line,
+              column: env.column,
+              message: 'step env assignment evidence',
+              kind: 'actions/env-assignment',
+            },
+          ];
         const copyEvent = events.find((event) => event.copied && event.copyStart !== null);
         if (copyEvent !== undefined) {
           const copyPosition = sourcePositionAt(source, copyEvent.copyStart);
@@ -301,6 +316,8 @@ const expressionDataflow = defineRule({
       }
     }
 
+    findings.push(...outputs.runFindings);
+    findings.sort((left, right) => left.line - right.line || left.column - right.column || compareText(left.message, right.message));
     return findings;
   },
 });
