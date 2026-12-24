@@ -77,6 +77,7 @@ test('container/secret-in-layer accepts names and values that are not secrets', 
       'FROM node:22',
       'ARG AUTHOR=me',
       'ARG TOKEN_FILE NEXT_PUBLIC_API_KEY AUTH_URL MAX_TOKENS AUTH_DOMAIN AUTHSERVER AWS_ACCESS_KEY_ID',
+      'ENV API_KEY_HEADER=X-Api-Key-Name PASSWORD_MIN=12 PASSWORD_MAX=64',
       'ENV TOKENIZERS_PARALLELISM=false ALWAYS_AUTH=true TOKEN_TTL=3600',
       'ENV DB_PASSWORD="" API_KEY=changeme API_TOKEN=/run/secrets/token OTHER_TOKEN=$UNDECLARED_TOKEN',
       'RUN echo "$AUTHOR" > author.txt',
@@ -126,6 +127,56 @@ test('container/secret-in-layer follows COPY --from and links to the write', asy
   assert.deepEqual(await throughCopy(t, write, 'COPY --from=build / /'), [6]);
   assert.deepEqual(await throughCopy(t, write, 'COPY --from=build --exclude=.npmrc /app /app'), []);
   assert.deepEqual(await throughCopy(t, write, 'COPY --from=build /application /app'), []);
+});
+
+test('container/secret-in-layer keeps secret values out of the paths it prints', async (t) => {
+  const value = ['hunter', '2', 'xyz'].join('');
+  const messages = async (...lines) => {
+    const found = await findings(t, lines);
+    for (const { message } of found) assert.ok(!message.includes(value), message);
+    return found.map(({ message }) => message).join('\n');
+  };
+  assert.match(
+    await messages('FROM node', `ENV DB_PASSWORD=${value}`, 'RUN echo "$DB_PASSWORD" > /tmp/$DB_PASSWORD'),
+    /to \/tmp\/\$DB_PASSWORD and/,
+  );
+  assert.match(
+    await messages('FROM node', 'ARG NPM_TOKEN', `RUN echo "$NPM_TOKEN" > /tmp/\${DB_PASSWORD:-${value}}`),
+    /to \/tmp\/\$DB_PASSWORD and/,
+  );
+  assert.match(
+    await messages(
+      'FROM node AS build',
+      `ARG DB_PASSWORD=${value}`,
+      'WORKDIR /app/$DB_PASSWORD',
+      'RUN echo "$DB_PASSWORD" > file',
+      'FROM node',
+      'COPY --from=build /app /app',
+    ),
+    /brings \/app\/\$DB_PASSWORD\/file into/,
+  );
+});
+
+test('container/secret-in-layer ignores COPY --from of the same or a later stage', async (t) => {
+  assert.deepEqual(
+    await linesOf(t, [
+      'FROM node:22',
+      'COPY --from=0 /app /app',
+      'COPY --from=1 /app /app',
+      'FROM node:22 AS later',
+      'ARG NPM_TOKEN',
+      'RUN echo "$NPM_TOKEN" > /app/token',
+      'FROM node:22',
+    ]),
+    [],
+  );
+});
+
+test('container/secret-in-layer gives up on paths that are too long', async (t) => {
+  const write = 'RUN echo "$NPM_TOKEN" > token';
+  assert.deepEqual(await inFinalStage(t, ...Array(3000).fill('WORKDIR a'), write), [2]);
+  // An absolute path is known again.
+  assert.deepEqual(await inFinalStage(t, ...Array(3000).fill('WORKDIR a'), 'WORKDIR /app', write), [3004]);
 });
 
 test('container/secret-in-layer counts the stages the final stage starts from', async (t) => {
@@ -196,6 +247,22 @@ test('container/secret-in-layer stays fast on hostile input', async (t) => {
       ...many(4000, () => 'RUN rm *a*a*a*b'),
     ],
   ];
+  const long = 'x'.repeat(400_000);
+  const deep = `/${'a/'.repeat(1900)}`;
+  const writes = (count) => many(count, (index) => `echo $A_TOKEN >f${index}`).join(';');
+  files.push(
+    ['FROM a', ...many(100_000, () => 'WORKDIR a')],
+    ['FROM a', `RUN ${'cd a;'.repeat(190_000)}`],
+    ['FROM a', `WORKDIR ${deep}`, ...many(90_000, () => 'WORKDIR .')],
+    ['FROM a', ...many(15_000, (index) => `ARG TOKEN${index + 1}\nENV X${index + 1}=$TOKEN${index + 1}$X${index}`)],
+    ['FROM a', `ENV B=${long}`, 'ARG A_TOKEN', `RUN echo $A_TOKEN > ${'$B'.repeat(200_000)}`],
+    ['FROM a', `ENV B=${long}`, `RUN ${'cd $B;'.repeat(90_000)}`],
+    [`ARG B=${long}`, `FROM ${'$B'.repeat(200_000)}`],
+    [`ARG B=${long}`, ...many(60_000, () => 'FROM $B')],
+    [`ARG B=${long}`, ...many(35_000, () => 'FROM a\nARG B')],
+    ['FROM a', 'ARG A_TOKEN', `RUN ${many(20_000, (index) => `--mount=target=/m${index}`).join(' ')} ${writes(20_000)}`],
+    ['FROM a AS b', 'ARG A_TOKEN', `WORKDIR ${deep}`, `RUN ${writes(2000)}`, 'FROM a', ...many(1000, () => 'COPY --from=b /a/b /')],
+  );
   const started = Date.now();
   for (const lines of files) {
     const result = await scanTree(t, { Dockerfile: lines.join('\n') });

@@ -28,11 +28,15 @@ const MAX_SHELL_DEPTH = 5;
 // Bounds the work on stages that inherit or copy from each other. Real files
 // stay far below it.
 const MAX_WORK = 2_000_000;
+// Linux accepts no longer path, so a longer one is not followed.
+const MAX_PATH_LENGTH = 4096;
+// Secrets tracked for one value. Only the first is named in a message.
+const MAX_SOURCES = 100;
 
 // AUTH on its own names a secret only at the end, unlike AUTH_DOMAIN or AUTHOR.
 const NOT_A_SECRET_RE = /auth(?!(?:orization)?$)|tokeniz(?:er|ation)|max_?tokens|access_?key_?id/gi;
 const DESCRIBES_A_SECRET_RE =
-  /(?:^|_)public(?:_|$)|_(?:file|path|dir|url|uri|endpoint|host|port|name|id|user|username|type|mode|method|provider|enabled|disabled|required|ttl|expiry|expires|expiration|lifetime|length|size|algorithm|issuer|audience|scope|realm|version|region)$/i;
+  /(?:^|_)public(?:_|$)|_(?:file|path|dir|url|uri|endpoint|host|port|name|id|user|username|type|mode|method|provider|enabled|disabled|required|ttl|expiry|expires|expiration|lifetime|length|size|algorithm|issuer|audience|scope|realm|version|region|header|min|max)$/i;
 
 function namesSecret(name) {
   return !DESCRIBES_A_SECRET_RE.test(name) && isSecretishName(name.replace(NOT_A_SECRET_RE, ''));
@@ -152,20 +156,34 @@ function tokenize(text, shell) {
   return tokens;
 }
 
-/** Absolute form of a path. A part that is not known keeps its $NAME. */
+/**
+ * Absolute form of a path, or null when it is too long or starts from a
+ * directory that is not known. A part that is not known keeps its $NAME, and so
+ * does a secret, because the path is printed in messages.
+ */
 function resolvePath(cwd, raw, variables) {
+  if (raw.length > MAX_PATH_LENGTH) return null;
+  let length = 0;
   const text = raw
-    .replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (whole, braced, plain) => {
+    .replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)([^A-Za-z0-9_${}][^${}]*)?\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (whole, braced, modifier, plain) => {
       const name = braced ?? plain;
-      return variables.get(name)?.value ?? (name === 'HOME' ? '/root' : `$${name}`);
+      const known = variables.get(name);
+      if (known?.sources.size > 0 || namesSecret(name)) return `$${name}`;
+      if (modifier !== undefined) return whole;
+      const value = known?.value ?? (name === 'HOME' ? '/root' : `$${name}`);
+      length += value.length;
+      return length > MAX_PATH_LENGTH ? '' : value;
     })
     .replace(/^~(?=\/|$)/, '/root');
-  const segments = [];
-  for (const segment of (/^[/$]/.test(text) ? text : `${cwd}/${text}`).split('/')) {
-    if (segment === '..') segments.pop();
-    else if (segment !== '' && segment !== '.') segments.push(segment);
+  const absolute = /^[/$]/.test(text);
+  if (length > MAX_PATH_LENGTH || (cwd === null && !absolute)) return null;
+  // cwd is already in this form, so only the new part is read.
+  let path = absolute || cwd === '/' ? '' : cwd;
+  for (const segment of text.split('/')) {
+    if (segment === '..') path = path.slice(0, Math.max(0, path.lastIndexOf('/')));
+    else if (segment !== '' && segment !== '.') path += `/${segment}`;
   }
-  return `/${segments.join('/')}`;
+  return path.length > MAX_PATH_LENGTH ? null : path || '/';
 }
 
 /** Match one path segment against * and ?, without backtracking blowup. */
@@ -219,7 +237,14 @@ const NO_SOURCES = new Set();
 function union(sets) {
   const filled = sets.filter((set) => set.size > 0);
   if (filled.length < 2) return filled[0] ?? NO_SOURCES;
-  return new Set(filled.flatMap((set) => [...set]));
+  const all = new Set();
+  for (const set of filled) {
+    for (const source of set) {
+      if (all.size >= MAX_SOURCES) return all;
+      all.add(source);
+    }
+  }
+  return all;
 }
 
 /**
@@ -246,7 +271,8 @@ function shellEvents(text, workdir, variables, shadowed) {
         ...word.subs.map((sub) => evaluate(sub, cwd, depth + 1, [])),
       ]);
     const write = (path, sources) => {
-      if (sources.size > 0) sink.push({ type: 'write', path: resolvePath(cwd, path, variables), sources });
+      const resolved = sources.size > 0 ? resolvePath(cwd, path, variables) : null;
+      if (resolved !== null) sink.push({ type: 'write', path: resolved, sources });
     };
 
     const finish = (operator) => {
@@ -273,7 +299,10 @@ function shellEvents(text, workdir, variables, shadowed) {
       } else if (name === 'rm' || name === 'unlink' || name === 'shred') {
         // After || the removal only happens when the build step failed.
         if (!afterOr) {
-          for (const word of operands) sink.push({ type: 'remove', path: resolvePath(cwd, word.text, variables) });
+          for (const word of operands) {
+            const path = resolvePath(cwd, word.text, variables);
+            if (path !== null) sink.push({ type: 'remove', path });
+          }
         }
       } else if (name === 'trap') {
         if (args.length > 0) evaluate(args[0].text, cwd, depth + 1, atExit);
@@ -388,10 +417,16 @@ function readPairs(instruction) {
   });
 }
 
+/** Text of a FROM image with its build arguments, or '' when it is too long. */
 function expandGlobals(text, globals) {
-  return text.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)(?::?-([^}]*))?\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (_whole, braced, fallback, plain) =>
-    globals.get(braced ?? plain) || (fallback ?? ''),
-  );
+  if (text.length > MAX_PATH_LENGTH) return '';
+  let length = 0;
+  const expanded = text.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)(?::?-([^}]*))?\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (_whole, braced, fallback, plain) => {
+    const value = globals.get(braced ?? plain) || (fallback ?? '');
+    length += value.length;
+    return length > MAX_PATH_LENGTH ? '' : value;
+  });
+  return length > MAX_PATH_LENGTH ? '' : expanded;
 }
 
 /** Split the file into stages and link each one to the earlier stage it starts from. */
@@ -428,6 +463,9 @@ function findLayerSecrets(ctx) {
     work += amount;
     return work <= MAX_WORK;
   };
+  // Long paths and patterns take longer to compare, so they cost more.
+  const below = (pattern, path, hiddenNeedsDot) =>
+    spend(1 + (((pattern.length + 16) * path.length) >> 8)) ? pathBelow(pattern, path, hiddenNeedsDot) : null;
 
   for (const stage of stages) {
     const base = stage.base;
@@ -459,8 +497,10 @@ function findLayerSecrets(ctx) {
           if (known !== undefined && (known.env || known.sources.size > 0)) continue;
           const value = ownValue ?? globals.get(name) ?? null;
           let sources = secretsOf(refs);
+          // Every stage can declare the same global argument again.
+          const readable = value !== null && (ownValue !== null || spend(value.length));
           const secret =
-            value === null || isPlaceholderSecret(value)
+            !readable || isPlaceholderSecret(value)
               ? namesSecret(name)
               : (namesSecret(name) && mayBeSecretValue(name, value)) || findTokenMatches(value).length > 0;
           if (sources.size === 0 && secret) {
@@ -499,18 +539,17 @@ function findLayerSecrets(ctx) {
       RUN(instruction) {
         const { flags, rest } = extractDockerBuilderFlags(instruction.text, escapeToken);
         const mounts = readMounts(flags);
+        const targets = mounts.targets.map((target) => resolvePath(stage.workdir, target, variables)).filter((target) => target !== null);
         const left = new Map();
         for (const event of shellEvents(runScript(rest), stage.workdir, variables, mounts.variables)) {
           if (event.type === 'write') {
-            const mounted = mounts.targets.some(
-              (target) => pathBelow(resolvePath(stage.workdir, target, variables), event.path) !== null,
-            );
+            const mounted = spend(targets.length) && targets.some((target) => below(target, event.path) !== null);
             if (!mounted) left.set(event.path, event.sources);
             continue;
           }
           for (const known of [left, files]) {
             if (!spend(known.size)) break;
-            for (const path of [...known.keys()]) if (pathBelow(event.path, path, true) !== null) known.delete(path);
+            for (const path of [...known.keys()]) if (below(event.path, path, true) !== null) known.delete(path);
           }
         }
         if (left.size === 0) return;
@@ -531,20 +570,26 @@ function findLayerSecrets(ctx) {
         const { flags, rest } = extractDockerBuilderFlags(instruction.text, escapeToken);
         const words = jsonArguments(rest) ?? tokenize(rest, false).map((word) => word.text);
         const target = words.pop();
-        if (target === undefined || !spend(words.length * source.files.size)) return;
-        const excluded = flags.filter((flag) => flag.startsWith('--exclude=')).map((flag) => flag.split('=')[1].split('/').pop());
+        if (target === undefined) return;
+        const excluded = flags.filter((flag) => flag.startsWith('--exclude=')).map((flag) => flag.split('=')[1].split('/').pop()).filter(Boolean);
+        if (!spend(words.length * source.files.size * (excluded.length + 1))) return;
         const directory = resolvePath(stage.workdir, target, variables);
+        if (directory === null) return;
         const intoDirectory = words.length > 1 || /(?:^|\/)\.{0,2}$/.test(target) || directory === stage.workdir;
 
         let found = null;
         for (const word of words) {
           const pattern = resolvePath('/', word, variables);
+          if (pattern === null) continue;
           for (const [path, file] of source.files) {
-            const below = pathBelow(pattern, path);
-            const name = path.split('/').pop();
-            if (below === null || excluded.some((entry) => segmentMatches(entry, name))) continue;
-            const inside = below !== '' ? `/${below}` : intoDirectory ? `/${name}` : '';
-            files.set(resolvePath('/', `${directory}${inside}`, new Map()), {
+            const remainder = below(pattern, path);
+            if (remainder === null) continue;
+            const name = path.slice(path.lastIndexOf('/') + 1);
+            if (excluded.some((entry) => below(`/${entry}`, `/${name}`) !== null)) continue;
+            const inside = remainder !== '' ? `/${remainder}` : intoDirectory ? `/${name}` : '';
+            const copied = `${directory === '/' ? '' : directory}${inside}` || '/';
+            if (copied.length > MAX_PATH_LENGTH) continue;
+            files.set(copied, {
               ...file,
               reported: file.reported || stage.published,
             });

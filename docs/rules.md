@@ -420,8 +420,10 @@ flags such as `true` are not reported in `ENV`.
 The rule reads common shell shapes and does not run the build. It does not read
 heredocs, and it does not follow files moved with `cp` or `mv`, secrets copied
 from the build context or a mounted secret that a command writes to a file. It
-does not know which files commands such as `npm config set` write. A stage that
-is built on its own with `--target` is treated as a build stage.
+does not know which files commands such as `npm config set` write, or that
+`env > file` and `printenv > file` write out every build argument. A path longer
+than 4096 characters is not followed. A stage that is built on its own with
+`--target` is treated as a build stage.
 
 ## container/privileged-mode
 
