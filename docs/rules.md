@@ -1644,6 +1644,30 @@ scope or reassignment tracking. Direct use of `shelve.Shelf` and
 `shelve.DbfilenameShelf` is not covered, and the rule does not determine whether
 the file is trusted.
 
+## repo/python-verify-false
+
+- Severity: error
+- CWE: CWE-295
+- Files: `**/*.py`
+
+Flags Python calls that pass `verify=False` to `requests.get`, `post`, `put`,
+`delete`, `patch`, `head`, `options` or `request`, or to `httpx.get`, `post`,
+`Client` or `AsyncClient`. The client then accepts any TLS certificate, so
+anyone on the network path can read and change the traffic.
+
+```python
+requests.get(url, verify=False)  # finding
+requests.get(url, verify="/etc/ssl/certs/ca.pem")  # clean
+```
+
+Imported names such as `from requests import get` or `import httpx as h` are
+followed, as in `repo/python-subprocess-shell-true`. Comments and string
+literals are ignored.
+
+Not covered: calls on a session or client object, `session.verify = False`,
+other `httpx` functions, and a value that comes from a variable or from
+`**kwargs`.
+
 ## supply-chain/lifecycle-script
 
 Severity: `error` | CWE: CWE-829 | OWASP: A08:2021-Software and Data Integrity Failures | Applies to: `**/package.json`

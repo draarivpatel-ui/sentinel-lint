@@ -7,6 +7,7 @@ All notable changes to sentinel-lint are documented in this file. The format is 
 ### Added
 
 - Added `container/compose-user-root`, which reports a Compose service that sets `user` to `root` or uid `0`. Contributed by [@s0um1kx](https://github.com/s0um1kx) in [#153](https://github.com/draarivpatel-ui/sentinel-lint/pull/153).
+- Added `repo/python-verify-false`, which reports `requests` and `httpx` calls with `verify=False`, which turns off the check of TLS certificates. Contributed by [@thecodeworm](https://github.com/thecodeworm) in [#103](https://github.com/draarivpatel-ui/sentinel-lint/pull/103).
 
 ## [0.11.0] - 2026-12-25
 
