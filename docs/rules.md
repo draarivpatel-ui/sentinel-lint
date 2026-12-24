@@ -246,6 +246,65 @@ The safe pattern is two workflows: an unprivileged `pull_request` workflow that
 builds and uploads an artifact, and a privileged `workflow_run` workflow that
 reads the artifact and never executes it.
 
+## actions/workflow-run-artifact-execution
+
+- Severity: critical
+- CWE: CWE-829
+- Files: `.github/workflows/*.yml`, `.github/workflows/*.yaml`
+
+Flags a `workflow_run` job that downloads an artifact of the run that triggered
+it and then runs a file from it. Such a job can have secrets and a write token,
+also when the build ran for a pull request from a fork, and the author of that
+pull request controls every file in the artifact.
+
+```yaml
+on:
+  workflow_run:
+    workflows: [build]
+    types: [completed]
+steps:
+  - uses: actions/download-artifact@0123456789abcdef0123456789abcdef01234567
+    with:
+      run-id: ${{ github.event.workflow_run.id }}
+      github-token: ${{ github.token }}
+      path: pr
+  - run: cat pr/number.txt     # fine, this only reads
+  - run: bash pr/deploy.sh     # finding
+```
+
+Downloads that count are `actions/download-artifact` with a `run-id`, and
+`gh run download` with an id, that come from `github.event.workflow_run`.
+Without them an artifact belongs to the same run and is not reported. What
+`unzip` or `tar` unpacks from the artifact counts as well.
+
+These ways of running a file or a project from the artifact are covered:
+
+- `./file` or any other path to it, `source` and `.`
+- `sh`, `bash`, `dash`, `zsh` and `ksh`, also with `-c`, a pipe, `<` or `<( )`,
+  and `eval "$(cat file)"`
+- `node`, `python`, `ruby`, `perl`, `php`, `tsx` and `ts-node` with a file
+- `npm`, `pnpm` and `yarn` commands that run scripts, and `make`, in the folder
+  or with an option such as `--prefix` or `-C` that names it
+- `npm install`, `pnpm add` and the like with a package file from the artifact
+- `uses: ./folder` for an action in it
+
+Folders are followed through `path`, `cd`, `working-directory`, variables,
+`github.workspace`, `runner.temp` and `steps.<id>.outputs.download-path`. An
+artifact without a `path` is unpacked over the workspace, where it can replace
+repository files. Everything that runs from there afterwards is reported, until
+an `actions/checkout` cleans the folder. A separate `path` avoids that.
+
+A job or step is accepted when its `if` only holds for trusted builds:
+`github.event.workflow_run.event` equal to `push`, `schedule`, `release` or
+another event that a fork cannot cause, `head_repository.full_name` equal to
+`github.repository`, or `head_repository.fork` being false. A check of
+`conclusion` or `head_branch` is no guard, because a fork can name its branch
+`main` too.
+
+Not covered: downloads in `actions/github-script` or through the API, files
+that are copied out of the folder first, code in PowerShell or cmd steps, and
+files that another program opens, such as the arguments of `docker` or `pip`.
+
 ## actions/missing-permissions
 
 - Severity: warning
