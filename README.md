@@ -26,7 +26,7 @@ sentinel-lint finds the security mistakes that hide in configuration: GitHub
 Actions workflows, MCP manifests, AI agent instruction files, Dockerfiles and
 Compose files. It tells you what is wrong, where it is and how to fix it.
 
-It ships **40 security rules**, runs offline and has no runtime dependencies.
+It ships **41 security rules**, runs offline and has no runtime dependencies.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/draarivpatel-ui/sentinel-lint/main/.github/assets/demo.png" width="820" alt="sentinel-lint scanning the bundled vulnerable example and reporting one critical, two error and one warning finding">
@@ -83,7 +83,7 @@ To see findings in the Security tab of your repository, follow the
 | ---- | ----- | -------- |
 | GitHub Actions | 8 | Script injection, unpinned actions, `write-all` tokens, fork code in `pull_request_target` |
 | AI agent instructions | 4 | Hidden Unicode, remote shell installers, instructions that leak keys |
-| Containers | 7 | Root users, privileged mode, mounted Docker sockets, `curl` piped to a shell |
+| Containers | 8 | Root users, privileged mode, mounted Docker sockets, secrets in image layers, `curl` piped to a shell |
 | Kubernetes | 2 | Privileged containers and host namespaces in manifests and Helm charts |
 | CircleCI | 1 | Orbs on `volatile`, major-only or missing versions |
 | MCP manifests | 8 | Plaintext credentials, unpinned packages, whole-disk file access |
@@ -92,7 +92,7 @@ To see findings in the Security tab of your repository, follow the
 | Attack chains | 1 | Weak CI combined with risky agent or MCP settings in one repository |
 
 <details>
-<summary><b>See all 40 rules</b></summary>
+<summary><b>See all 41 rules</b></summary>
 
 | Rule | Severity | Catches |
 | ---- | -------- | ------- |
@@ -112,6 +112,7 @@ To see findings in the Security tab of your repository, follow the
 | [`container/explicit-root-user`](docs/rules.md#containerexplicit-root-user) | error | Final image explicitly runs as root |
 | [`container/curl-pipe-shell`](docs/rules.md#containercurl-pipe-shell) | critical | `RUN` pipes `curl` or `wget` into a shell |
 | [`container/remote-add`](docs/rules.md#containerremote-add) | warning | Remote `ADD` without checksum verification |
+| [`container/secret-in-layer`](docs/rules.md#containersecret-in-layer) | error | Secret left in an image layer, `ENV` or build argument |
 | [`container/privileged-mode`](docs/rules.md#containerprivileged-mode) | critical | Compose service sets `privileged: true` |
 | [`container/host-network`](docs/rules.md#containerhost-network) | error | Compose service uses `network_mode: host` |
 | [`container/docker-socket-mount`](docs/rules.md#containerdocker-socket-mount) | critical | Compose service mounts `/var/run/docker.sock` |

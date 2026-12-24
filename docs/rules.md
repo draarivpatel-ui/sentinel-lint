@@ -379,6 +379,50 @@ Remote `ADD` hides a network fetch in image metadata and historically bypasses
 the expectations reviewers have for ordinary `COPY` instructions. A checksummed
 remote artifact is accepted because its integrity is pinned.
 
+## container/secret-in-layer
+
+- Severity: error
+- CWE: CWE-538
+- OWASP: A05:2021-Security Misconfiguration
+- Files: Dockerfiles
+
+Reports a secret that can be read back from the finished image. The layers of
+the final stage count, and so do those of every earlier stage it starts from
+with `FROM`. Any other stage only matters when `COPY --from` brings a file out
+of it.
+
+- `RUN` writes a secret variable to a file with `>`, `>>`, `tee` or `sed -i` and
+  leaves it there. Deleting it in a later `RUN` does not remove it from the
+  layer. Deleting it in the same `RUN` does.
+- `ENV` holds a literal secret or copies one from a build argument.
+- `COPY --from` brings in a file that a build stage wrote a secret to. The
+  finding links to the `RUN` that wrote it.
+- `ARG` declares a secret that none of the findings above covers. Its value
+  shows up in `docker history`.
+
+```dockerfile
+# finding on the first RUN
+FROM node:22
+ARG NPM_TOKEN
+RUN echo "//registry.npmjs.org/:_authToken=$NPM_TOKEN" > .npmrc && npm ci
+RUN rm .npmrc
+
+# safe
+FROM node:22
+RUN --mount=type=secret,id=npmrc,target=/root/.npmrc npm ci
+```
+
+A variable counts as a secret by its name, such as `NPM_TOKEN` or `DB_PASSWORD`,
+or by a value in a known token format. Names that only describe a secret, such
+as `TOKEN_FILE` or `AUTH_URL`, do not count. Placeholder values, paths, URLs and
+flags such as `true` are not reported in `ENV`.
+
+The rule reads common shell shapes and does not run the build. It does not read
+heredocs, and it does not follow files moved with `cp` or `mv`, secrets copied
+from the build context or a mounted secret that a command writes to a file. It
+does not know which files commands such as `npm config set` write. A stage that
+is built on its own with `--target` is treated as a build stage.
+
 ## container/privileged-mode
 
 - Severity: critical
