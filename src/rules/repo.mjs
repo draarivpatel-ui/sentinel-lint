@@ -1230,6 +1230,152 @@ const pythonShelveOpen = defineRule({
   },
 });
 
+// Imports, function definitions, calls and every other bracket, read from
+// masked text. `.extractall(` can also follow a bracket, as in
+// `tarfile.open(path).extractall(...)`.
+const EXTRACTALL_PART_RE =
+  /(?<![\w.])(?:from\s+(?<module>[\w.]+)\s+import\s+(?:\((?<bracket>[^()]*)\)|(?<names>(?:[^\n;\\]|\\(?:\r?\n|.))*))|import\s+(?<modules>(?:[^\n;\\]|\\(?:\r?\n|.))*)|def\s+\w+|(?<callee>[A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*){0,9})\s*\()|(?<chained>\.\s*extractall\s*\()|[()]/g;
+const EXTRACTALL_NAME_RE = /extractall\s*\($/;
+const AS_NAME_RE = /\s+as\s+([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)/y;
+// Archive classes whose extractall takes no filter.
+const OTHER_ARCHIVES = new Map([
+  ['zipfile', new Set(['ZipFile', 'PyZipFile'])],
+  ['py7zr', new Set(['SevenZipFile'])],
+  ['rarfile', new Set(['RarFile'])],
+]);
+// `tarfile.TarFile.extraction_filter = tarfile.data_filter` sets the filter for calls without one.
+const DEFAULT_FILTER_RE = /\.\s*extraction_filter\s*=(?!=)(?![^\n]*\bfully_trusted)/;
+const FILTER_ARGUMENT_RE = /^\s*filter\s*=\s*/;
+const TRUSTING_FILTER_RE = /^(?:[A-Za-z_]\w*\s*\.\s*)?fully_trusted_filter\b/;
+
+/** True when the arguments of extractall name an unsafe filter, or none and there is no default. An unknown filter is not reported. */
+function extractsWithoutFilter(args, start, text, hasDefault) {
+  for (const { offset, part } of maskedArguments(args)) {
+    // f(**options) can hold a filter.
+    if (part.trimStart().startsWith('**')) return false;
+    const keyword = FILTER_ARGUMENT_RE.exec(part);
+    if (keyword === null) continue;
+    const from = start + offset + keyword[0].length;
+    // Strings are blank in the masked text, so the value comes from the original.
+    const value = text.slice(from, start + offset + part.length).trim();
+    if (value === 'None') break;
+    return TRUSTING_FILTER_RE.test(value) || /^(['"])fully_trusted\1/.test(value);
+  }
+  return !hasDefault;
+}
+
+/**
+ * Where extractall is called without a safe filter in a file that imports
+ * tarfile. Only calls on an archive that was opened with another library are
+ * left out, because their extractall has no filter.
+ */
+function unfilteredExtractions(masked, text, onLimit) {
+  if (!masked.includes('extractall')) return [];
+  const hasDefault = DEFAULT_FILTER_RE.test(masked);
+  let importsTarfile = false;
+  const others = new Set();
+  // What each name was last assigned from. It is read at the call, so a later assignment does not count.
+  const openedWith = new Map();
+  const calls = [];
+  const open = [];
+  let closed = null;
+  let closedEnd = 0;
+
+  for (const match of masked.matchAll(EXTRACTALL_PART_RE)) {
+    const { module, bracket, names, modules, callee, chained } = match.groups;
+    if (module !== undefined || modules !== undefined) {
+      if (module === 'tarfile') importsTarfile = true;
+      const classes = OTHER_ARCHIVES.get(module);
+      for (const entry of (bracket ?? names ?? modules).replace(/\\\r?\n/g, ' ').split(',')) {
+        const imported = PYTHON_IMPORT_NAME_RE.exec(entry.trim());
+        if (!imported) continue;
+        const [, original, alias] = imported;
+        if (module === undefined) {
+          if (original === 'tarfile') importsTarfile = true;
+          for (const name of OTHER_ARCHIVES.get(original) ?? []) others.add(`${alias ?? original}.${name}`);
+        } else if (original === '*') {
+          for (const name of classes ?? []) others.add(name);
+        } else if (classes?.has(original)) {
+          others.add(alias ?? original);
+        }
+      }
+      continue;
+    }
+    if (callee !== undefined || chained !== undefined) {
+      const path = callee?.replace(/\s+/g, '');
+      if (path === undefined || path.endsWith('.extractall')) {
+        const follows = chained !== undefined && closed !== null && masked.slice(closedEnd, match.index).trim() === '';
+        calls.push({
+          index: match.index + EXTRACTALL_NAME_RE.exec(match[0]).index,
+          openParen: match.index + match[0].length - 1,
+          openedBy: follows ? closed.path : openedWith.get(path?.slice(0, -'.extractall'.length)),
+        });
+      } else {
+        for (const name of assignedNames(masked, match.index)) openedWith.set(name, path);
+      }
+      open.push({ path });
+      closed = null;
+    } else if (match[0] === '(') {
+      open.push(null);
+    } else if (match[0] === ')') {
+      closed = open.pop() ?? null;
+      closedEnd = match.index + 1;
+      AS_NAME_RE.lastIndex = closedEnd;
+      const named = closed?.path === undefined ? null : AS_NAME_RE.exec(masked);
+      if (named !== null) openedWith.set(named[1], closed.path);
+    }
+  }
+  if (!importsTarfile) return [];
+
+  const found = [];
+  let scanned = 0;
+  for (const { index, openParen, openedBy } of calls) {
+    if (others.has(openedBy)) continue;
+    if (scanned > MAX_ARGUMENT_CHARACTERS) {
+      onLimit();
+      break;
+    }
+    const args = readCallArgument(masked, openParen, (length) => {
+      scanned += length;
+    });
+    if (extractsWithoutFilter(args, openParen + 1, text, hasDefault)) found.push(index);
+  }
+  return found;
+}
+
+const pythonTarfileExtractall = defineRule({
+  id: 'repo/python-tarfile-extractall',
+  title: 'Python tarfile extracted without a filter',
+  category: 'repo',
+  severity: 'warning',
+  cwe: 'CWE-22',
+  docsUrl: DOCS + 'repopython-tarfile-extractall',
+  rationale:
+    'A tar archive can hold names such as ../../.bashrc, absolute paths and links that point outside. Before Python 3.14, extractall follows them unless a filter is given, so an archive from someone else can overwrite any file the program can write.',
+  fix: 'Pass filter="data" to extractall, or filter="tar" when the archive needs to keep more of its file modes. Extract archives only into a folder made for them.',
+  appliesTo: ['**/*.py'],
+  check(ctx) {
+    const calls = unfilteredExtractions(maskPythonSource(ctx.text), ctx.text, () => {
+      ctx.diagnostic?.('call-scan-work-limit', `${ctx.path}: too many nested extractall calls; later calls were not checked`);
+    });
+    const findings = [];
+    for (const start of calls) {
+      if (findings.length >= MAX_TOKENS_PER_FILE) {
+        reportFindingLimit(ctx, MAX_TOKENS_PER_FILE);
+        break;
+      }
+      const { line, column } = positionAt(ctx.text, start);
+      findings.push({
+        line,
+        column,
+        message:
+          'extractall runs without a safe filter, so before Python 3.14 names in the archive can write files outside the target folder. Pass filter="data".',
+      });
+    }
+    return findings;
+  },
+});
+
 export const repoRules = Object.freeze([
   hardcodedToken,
   dangerousEval,
@@ -1244,4 +1390,5 @@ export const repoRules = Object.freeze([
   pythonShelveOpen,
   pythonFlaskDebugTrue,
   pythonHashlibWeakHash,
+  pythonTarfileExtractall,
 ]);
