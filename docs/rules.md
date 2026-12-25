@@ -288,8 +288,13 @@ These ways of running a file or a project from the artifact are covered:
   because Python looks there first, unless `-I` or `-P` is given
 - `npm`, `pnpm` and `yarn` commands that run scripts, and `make`, in the folder
   or with an option such as `--prefix` or `-C` that names it
-- `npm install`, `pnpm add` and the like with a package file from the artifact
+- `npm install`, `pnpm add` and the like with a package file from the artifact,
+  also with `-g`
 - `uses: ./folder` for an action in it
+
+Commands that only check or look up are fine: `bash -n`, `node --check`,
+`php -l`, `ruby -c` and `command -v`. `perl -c` is still reported, because it
+runs `BEGIN` blocks.
 
 Folders are followed through `path`, `cd`, `working-directory`, variables,
 `github.workspace`, `runner.temp` and `steps.<id>.outputs.download-path`. An
@@ -299,8 +304,9 @@ an `actions/checkout` cleans the folder. A separate `path` avoids that.
 
 A job or step is accepted when its `if` only holds for trusted builds:
 `github.event.workflow_run.event` equal to `push`, `schedule`, `release` or
-another event that a fork cannot cause, or `head_repository.full_name` equal to
-`github.repository`. The same goes for a job that `needs` such a job, because
+another event that a fork cannot cause, `head_repository.full_name` equal to
+`github.repository`, or `head_repository.id` equal to `github.repository_id`.
+The same goes for a job that `needs` such a job, because
 GitHub skips both, unless its own `if` uses a status function such as
 `always()` or `!success()` and can hold without `success()`. A check of `conclusion` or `head_branch` and a `branches` filter
 are no guard, because a fork can name its branch `main` too. `fork == false` is
@@ -310,7 +316,9 @@ Not covered: downloads in `actions/github-script` or through the API, files
 that are copied out of the folder first, code in PowerShell or cmd steps, and
 files that another program opens, such as the arguments of `docker` or `pip`.
 `python -c` and Python code on standard input are left out as well, although
-their imports also look in the current folder first.
+their imports also look in the current folder first. `npx`, `java -jar`, `bun`,
+`deno`, `go`, `pytest`, `cargo`, `mvn`, `gradle`, `bundle`, `composer`, `poetry`
+and `tar` with an archive on standard input are not read yet either.
 
 ## actions/missing-permissions
 
