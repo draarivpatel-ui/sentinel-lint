@@ -43,6 +43,8 @@ const RUNS = {
   'a dot': '. ./dist/env.sh',
   'node': 'node dist/a.js',
   'node with a preloaded file': 'node --require ./dist/hook.js index.js',
+  'node with a preloaded file behind an equals sign': 'node --require=./dist/hook.js scripts/deploy.js',
+  'node with an imported file behind an equals sign': 'node --import=./dist/hook.mjs scripts/deploy.js',
   'python': 'python3 dist/a.py --flag',
   'a python module in the folder': 'cd dist && python -m pytest tests',
   'a python module behind options': 'cd dist/src\npython3.12 -W ignore -um build',
@@ -77,6 +79,12 @@ const RUNS = {
   'unzip with options': 'unzip -qo dist/site.zip -d site\nbash site/a.sh',
   'node with an env file': 'node --env-file .env dist/deploy.js',
   'node with an optional env file': 'node --env-file-if-exists .env dist/deploy.js',
+  'a tarball with an attached folder': 'tar -xzf dist/site.tgz -Cout\n./out/run',
+  'a tarball with the folder in a group': 'tar -xzC out -f dist/site.tgz\n./out/run',
+  'a tarball with the folder in a group without a dash': 'tar xzCf out dist/site.tgz\n./out/run',
+  'a tarball with a C in an attached file name': 'tar -xfCache.tgz dist/site.tgz\nnpm ci',
+  'unzip with an attached folder': 'unzip dist/site.zip -dout\n./out/run',
+  'unzip with the folder in a group': 'unzip -qd out dist/site.zip\n./out/run',
   'a tarball in the folder': 'mkdir out\ntar -xzf dist/site.tgz -C out\n./out/run',
 };
 
@@ -100,6 +108,12 @@ const READS = {
   'a tarball that is printed': 'tar -xzOf dist/site.tgz pr.txt\nnpm ci',
   'an archive that is listed or tested': 'unzip -l dist/a.zip\nunzip -tq dist/a.zip\nunzip -v dist/a.zip\nunzip -Z1 dist/a.zip\nnpm ci',
   'an archive that is printed': 'unzip -p dist/a.zip pr.txt\nunzip -qp dist/a.zip pr.txt\nnpm ci',
+  'a preloaded file from the repository': 'node --require=./scripts/hook.js scripts/deploy.js dist/data.json',
+  'npm behind a tarball with an attached folder': 'tar -xzf dist/site.tgz -Cout\nnpm ci',
+  'npm behind a tarball with the folder in a group': 'tar -xzC out -f dist/site.tgz\nnpm ci',
+  'npm behind a tarball with the folder in a group without a dash': 'tar xzfC dist/site.tgz out\ntar xzCf out dist/site.tgz\ntar xC out -f dist/site.tgz\nnpm ci',
+  'npm behind unzip with an attached folder': 'unzip dist/site.zip -dout\nunzip -qodout dist/site.zip\nnpm ci',
+  'npm behind unzip with the folder in a group': 'unzip -qd out dist/site.zip\nnpm ci',
   'a script from the repository with an env file from the artifact': 'node --env-file dist/.env scripts/deploy.js',
   'a script from the repository': 'bash scripts/deploy.sh',
   'a folder with a similar name': 'bash dist-tools/deploy.sh',
@@ -146,6 +160,10 @@ test(`${RULE} reads gh run download`, async (t) => {
   assert.equal(await reported('gh run download "$RUN_ID" --dir=dist\nbash dist/a.sh', `env:\n  RUN_ID: ${RUN_ID}`), 1);
   assert.equal(await reported(`ID=${RUN_ID}\ngh run download "$ID"\nnpm ci`), 1);
   assert.equal(await reported(`gh run download ${RUN_ID} -D dist\ncat dist/pr.txt`), 0);
+  for (const option of ['-Ddist', '-D=dist']) {
+    assert.equal(await reported(`gh run download ${RUN_ID} ${option}\nnpm ci`), 0, option);
+    assert.equal(await reported(`gh run download ${RUN_ID} ${option}\nbash dist/a.sh`), 1, option);
+  }
   assert.equal(await reported('gh run download 123 -D dist\nbash dist/a.sh'), 0);
   assert.equal(await reported('gh run download "$GITHUB_RUN_ID" -D dist\nbash dist/a.sh'), 0);
   assert.equal(await reported(`bash dist/a.sh\ngh run download ${RUN_ID} -D dist`), 0);
