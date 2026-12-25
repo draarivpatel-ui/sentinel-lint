@@ -1599,12 +1599,14 @@ Pass `filter="data"`, or `filter="tar"` when the archive needs to keep more of
 its file modes. The argument exists since Python 3.12 and in the security
 releases of 3.8 to 3.11.
 
-A call on an archive that was opened with `zipfile`, `py7zr` or `rarfile` in the
-same file is not reported, because those have no `filter`. A filter that is a
-variable, a function or part of `**kwargs` is not known and not reported
-either. A file that sets `extraction_filter`, as in
-`tarfile.TarFile.extraction_filter = tarfile.data_filter`, may leave `filter`
-out.
+Archives of `zipfile`, `py7zr` and `rarfile` have no `filter`. So in a file that
+also imports one of these, a call is only reported when the archive was opened
+with `tarfile` in that file. A filter that is a variable, a function or part of
+`**kwargs` is not known and not reported either.
+
+`tarfile.TarFile.extraction_filter = tarfile.data_filter` sets a default for
+every archive, so the calls in that file may leave `filter` out. On a single
+object, as in `archive.extraction_filter = ...`, it only counts for that object.
 
 Not covered: `extract` for single members, `shutil.unpack_archive`, and a list
 of checked names in `members`, which is still reported.
