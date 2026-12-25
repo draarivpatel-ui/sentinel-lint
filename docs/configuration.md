@@ -1,6 +1,8 @@
 # Configuration
 
-Put a `.sentinelrc.json` at the scan root, or pass `--config`. Comments and trailing
+Put a `.sentinelrc.json` at the scan root, or in the current folder when scanning
+another path. The file in the scan root comes first, then the one in the current
+folder. Pass `--config` to use an explicit file instead. Comments and trailing
 commas are accepted.
 
 ```json
@@ -83,9 +85,14 @@ limit or put paths that you do not want to check into `exclude`. Files that
 are excluded, binary files and other large files do not make a scan incomplete.
 
 Security relevant files are read before all others, so `maxFiles` never hides
-them behind ordinary files. Folders such as `node_modules`, `dist`, `build` and
-`vendor` are skipped, except below `.github`, where only `.git` and
-`node_modules` are.
+them behind ordinary files. Folders such as `node_modules`, `dist` and `vendor`
+are skipped. In a folder named `build` only Dockerfiles are read, at any depth,
+because such a folder can hold source or output. Folders in it that are too deep,
+cannot be read or are over the limit for files and folders are left out and do not
+make a scan incomplete. Put `build/**` into `exclude` to leave all of it out.
+
+Below `.github` only `.git` and `node_modules` are skipped, and a `build` folder is
+read in full. A `.github` inside a `build` folder is limited to Dockerfiles too.
 
 A symbolic link is never followed. When `CLAUDE.md` or another file in the list
 above is a link to a file that the same scan already read, the rules see that
@@ -244,6 +251,72 @@ being checked, so a pull request can add its own findings to it. Review every
 change to the file, for example by listing it in `CODEOWNERS` with required
 code owner review, or scan with a copy taken from the base branch. See
 [the GitHub Action notes](GITHUB_ACTION.md#baseline).
+
+## Reports for coding agents
+
+`--format agent` writes a short Markdown report meant to be read by a coding
+agent such as Claude Code, Codex, Cursor or T3 Code:
+
+```bash
+sentinel-lint scan . --format agent
+```
+
+The first line is the verdict: `PASS`, `FAIL`, or `INCOMPLETE` when part of the
+repository could not be checked, which is never a pass. Then each finding is
+listed once, ordered by severity and file, with the rule id, the position, what
+is wrong, how to fix it and the `sentinel-lint explain` command that explains
+the rule. Identical findings at the same place are grouped with a count. At
+most 50 groups are printed, with a line that says how many are left out and
+that `--format json` lists them all. The report ends with the exact command
+that runs the same scan again, so an agent can fix the findings and prove they
+are gone. Text that comes from the scanned repository is control stripped,
+kept on one line and capped, so a hostile file name or message cannot start
+a new Markdown block of its own. Finding text sits inside code spans, so links
+or HTML in it are not active.
+
+`sentinel-lint explain <rule-id>` prints the rule's section of the rule
+reference as plain text, its default severity and the comment that ignores one
+line. An unknown id exits 2 and names the closest known ids.
+
+## Scanning only what changed
+
+`--changed` keeps the scan over the whole repository, because some rules need
+it, but reports and fails only on findings in files that changed against a git
+revision:
+
+```bash
+sentinel-lint scan . --changed
+sentinel-lint scan . --changed=main
+```
+
+Without a value the revision is `HEAD`. The changed set is what differs from
+the revision in the working tree, plus staged and untracked files. A finding in
+an unchanged file still counts when one of its related locations is in a
+changed file. Every report format says how many findings in unchanged files
+were left out: the terminal summary counts them, JSON carries
+`summary.omittedUnchanged` and SARIF carries
+`runs[0].properties.omittedUnchanged`. A missing `SECURITY.md` is among them,
+unless the change removed the file. The agent format prints a command to check
+again that names the commit id, because `HEAD` moves with the next commit.
+When the scan path is not inside a git repository, git is missing or the
+revision does not name a commit, the command exits 2. A revision that starts
+with `-` is refused. Write the revision in the
+`--changed=ref` form when anything else follows the flag on the command line.
+
+The repository's own git configuration is not trusted: the diff runs with the
+file system monitor and hooks pinned off, never through a shell and never with
+the repository as its working folder. A repository that configures a `clean` or
+`process` filter command is refused, because running git there would execute
+it, and so is one whose configuration names another working tree. The files
+themselves are compared with the commit, so no flag in the repository can hide a
+change. Only a difference between Windows and Unix line endings does not count.
+Everything in a submodule counts as changed. Leave one out with `--exclude`.
+Files that git ignores count as unchanged. The global git configuration is not
+read either, except for the folders in `safe.directory`.
+
+A baseline is applied to the full scan before the changed filter, so a known
+finding in a changed file stays known. `--write-baseline` still records every
+finding of the full scan.
 
 ## Inline suppression
 

@@ -105,6 +105,42 @@ test('repo/hardcoded-token leaves MCP manifests to the mcp rules', async (t) => 
   assert.equal(byRule(result, 'mcp/plaintext-secret').length, 1);
 });
 
+// Built from parts so that this file holds no whole header for the self-scan.
+const PEM_HEADER = ['-----BEGIN', 'PRIVATE KEY-----'].join(' ');
+const PEM_BODY = 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKjMzEfYyjiWA4R4M2bS1GB4t7NXp98C3SC6';
+
+test('repo/hardcoded-token leaves a private key header that no key can follow clean', async (t) => {
+  const result = await scanTree(t, {
+    'docs/keys.md': `The file must start with \`${PEM_HEADER}\`.\n`,
+    'src/check.js': `export const isPem = (text) => /^${PEM_HEADER}/.test(text);\n`,
+  });
+  assert.deepEqual(byRule(result, 'repo/hardcoded-token'), []);
+});
+
+test('repo/hardcoded-token still reports a private key header that a key can follow', async (t) => {
+  const cases = {
+    'joined.js': `const key = "${PEM_HEADER}" +\n  "\\n${PEM_BODY}";\n`,
+    'template.js': `const key = \`${PEM_HEADER}\` + \`\\n${PEM_BODY}\`;\n`,
+    'lines.js': `const lines = [\n  "${PEM_HEADER}",\n  "${PEM_BODY}",\n];\n`,
+    'escaped.js': `const key = "${PEM_HEADER}\\n${PEM_BODY}";\n`,
+    'single.js': `const key = '${PEM_HEADER}\\n${PEM_BODY}';\n`,
+    'block.yaml': `key: |\n  ${PEM_HEADER}\n  ${PEM_BODY}\n`,
+    'encrypted.pem': `${['-----BEGIN', 'RSA', 'PRIVATE KEY-----'].join(' ')}\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0123456789ABCDEF0123456789ABCDEF\n\n${PEM_BODY}\n`,
+    'pieces.js': `const parts = ["${PEM_HEADER}", "MI", "IE", "vQ", "IB", "AD", "AN", "Bg", "kq", "hk", "iG", "9w", "0B"];\n`,
+    'later.js': `const doc = "${PEM_HEADER}";\nconst body = "${PEM_BODY}";\n`,
+    'end.js': `const pem = '${PEM_HEADER}';\nconst end = '-----END PRIVATE KEY-----';\n`,
+    'above.js': `const end = '-----END PRIVATE KEY-----';\nconst body = '${PEM_BODY}';\nconst pem = '${PEM_HEADER}' + body + end;\n`,
+    'above-without-end.js': `const body = '${PEM_BODY.slice(0, 52)}';\nconst pem = '${PEM_HEADER}' + '\\n' + body;\n`,
+    'ellipsis.md': `${PEM_HEADER}...${PEM_BODY}\n`,
+  };
+  for (const [name, text] of Object.entries(cases)) {
+    const result = await scanTree(t, { [name]: text });
+    const findings = byRule(result, 'repo/hardcoded-token');
+    assert.equal(findings.length, 1, name);
+    assert.match(findings[0].message, /private key block/, name);
+  }
+});
+
 test('repo/dangerous-eval flags eval', async (t) => {
   const result = await scanTree(t, { 'src/app.js': 'const value = eval(input);\n' });
   const findings = byRule(result, 'repo/dangerous-eval');
@@ -156,6 +192,69 @@ test('repo/dangerous-html-sink ignores complete string and null HTML assignments
     'src/index.html': '<script>node.innerHTML = "Ready";</script>\n',
   });
   assert.deepEqual(byRule(result, 'repo/dangerous-html-sink'), []);
+});
+
+test('repo/dangerous-html-sink ignores joined fixed strings and bracketed fixed values', async (t) => {
+  const result = await scanTree(t, {
+    'src/app.js': [
+      'el.innerHTML = "a" + "b";',
+      'el.outerHTML = (null);',
+      'node.innerHTML = ("<b>Ready</b>");',
+      "node.innerHTML = (\"a\" + 'b' + `c`);",
+      'node.innerHTML = "a" + ("b");',
+      'node.innerHTML = "a" +',
+      '  "b";',
+      'node.innerHTML = "a"',
+      '  + "b";',
+      'node.innerHTML = ((null));',
+      'node.innerHTML = "a" + "b"',
+      'done();',
+    ].join('\n'),
+  });
+  assert.deepEqual(byRule(result, 'repo/dangerous-html-sink'), []);
+});
+
+test('repo/dangerous-html-sink still flags a variable among joined fixed strings', async (t) => {
+  const result = await scanTree(t, {
+    'src/app.js': [
+      'node.innerHTML = "<b>" + name + "</b>";',
+      'node.innerHTML = "a" + name;',
+      'node.innerHTML = (name);',
+      'node.innerHTML = ("a" + name);',
+      'node.innerHTML = "a" + `hi ${name}`;',
+      'node.innerHTML = "a" + "b"',
+      '  + name;',
+    ].join('\n'),
+  });
+  const findings = byRule(result, 'repo/dangerous-html-sink');
+  assert.deepEqual(findings.map(({ line }) => line), [1, 2, 3, 4, 5, 6]);
+});
+
+test('repo/dangerous-html-sink keeps the finding when brackets or pieces are not fixed', async (t) => {
+  for (const value of [
+    '("a", b)', '"a" + (b)', '("a").concat(b)', '"a" + "b" + f()', '"a" + ("b", c)', '("a") ? b : c',
+    '(null) || b', '(null) + b', '"a" +\n  b', '("a"\n  + b)', '"a" + "b".concat(c)', '("a" + "b")[c]', '"a" + (', '"a" +',
+  ]) {
+    const result = await scanTree(t, { 'src/app.js': `node.innerHTML = ${value};\n` });
+    assert.equal(byRule(result, 'repo/dangerous-html-sink').length, 1, value);
+  }
+  const quiet = 'node.innerHTML += "a" + "b";\nnode.innerHTML = "a" /* one */ + /* two */ "b";\nnode.innerHTML = "a" + // one\n  "b";\n';
+  assert.deepEqual(byRule(await scanTree(t, { 'src/app.js': quiet }), 'repo/dangerous-html-sink'), []);
+});
+
+test('repo/dangerous-html-sink stays fast on long joined and deeply bracketed values', async (t) => {
+  for (const [value, count] of [
+    [`"a"${' + "a"'.repeat(150000)}`, 0],
+    [`${'('.repeat(300000)}"a"${')'.repeat(300000)}`, 0],
+    ['('.repeat(600000), 1],
+    [`"a"${' + ("a"'.repeat(80000)}`, 1],
+    [`"a";${'n.innerHTML = "a" + ("b") + '.repeat(30000)}c`, 30000],
+  ]) {
+    const start = performance.now();
+    const result = await scanTree(t, { 'src/app.js': `node.innerHTML = ${value};\n` });
+    assert.equal(byRule(result, 'repo/dangerous-html-sink').length > 0, count > 0, value.slice(0, 40));
+    assert.ok(performance.now() - start < 5000, value.slice(0, 40));
+  }
 });
 
 test('repo/dangerous-html-sink still flags literals within larger expressions', async (t) => {
@@ -237,6 +336,125 @@ test('repo/child-process-injection allows an execFile argument array', async (t)
     'src/run.js': `import { execFile } from 'node:child_process';\nexecFile('ls', ['-la'], callback);\n`,
   });
   assert.equal(byRule(result, 'repo/child-process-injection').length, 0);
+});
+
+test('repo/child-process-injection ignores a file that only mentions child_process in a comment', async (t) => {
+  const call = 'db.exec(`DELETE FROM ${TABLE} WHERE id = 1`);\n';
+  const result = await scanTree(t, {
+    'line.js': `// This runs SQL, not child_process.\n${call}`,
+    'block.ts': `/*\n * This runs SQL, not \`child_process\`.\n */\n${call}`,
+    'trailing.js': `const TABLE = 'jobs'; // not child_process\n${call}`,
+  });
+  assert.deepEqual(byRule(result, 'repo/child-process-injection'), []);
+});
+
+test('repo/child-process-injection keeps a load next to a comment that mentions child_process', async (t) => {
+  const note = '// Uses child_process.\n';
+  const files = {
+    'require.js': `${note}const cp = require('child_process');\ncp.exec(cmd + x);\n`,
+    'node.js': `${note}const cp = require("node:child_process");\ncp.exec(cmd + x);\n`,
+    'import.mjs': `${note}import { exec } from 'node:child_process';\nexec(cmd + x);\n`,
+    'dynamic.mjs': `${note}const cp = await import('node:child_process');\ncp.exec(cmd + x);\n`,
+    'equals.ts': `${note}import cp = require('child_process');\ncp.exec(cmd + x);\n`,
+    'placeholder.js': `${note}const s = \`\${require(\`child_process\`).execSync(cmd + x)}\`;\n`,
+    'url.js': `const u = 'http://x', g = '/*'; const cp = require('child_process');\ncp.exec(cmd + x);\n`,
+    'jsx.jsx': `const a = <p>src/*</p>;\nconst cp = require('child_process');\n/* end */\ncp.exec(cmd + x);\n`,
+    'global.js': `child_process.exec(cmd + x); ${note}`,
+  };
+  const result = await scanTree(t, files);
+  const found = new Set(byRule(result, 'repo/child-process-injection').map((finding) => finding.file));
+  assert.deepEqual([...found].sort(), Object.keys(files).sort());
+});
+
+test('repo/child-process-injection ignores exec on a regex literal', async (t) => {
+  const result = await scanTree(t, {
+    'src/hash.js': [
+      `import { execFile } from 'node:child_process';`,
+      `const ok = /^sha/.exec(text + 'x');`,
+      `const flagged = /^sha/i.exec(text + 'x');`,
+    ].join('\n') + '\n',
+  });
+  assert.equal(byRule(result, 'repo/child-process-injection').length, 0);
+});
+
+test('repo/child-process-injection ignores exec on regex constants', async (t) => {
+  const result = await scanTree(t, {
+    'src/hash.js': [
+      `import { execFile } from 'node:child_process';`,
+      'const NAME = /^md5/i;',
+      'const match = NAME.exec(text.slice(start, start + length));',
+      `const REGEXP_NAME = new RegExp('^md5', 'i');`,
+      'const other = REGEXP_NAME.exec(text + suffix);',
+    ].join('\n') + '\n',
+  });
+  assert.equal(byRule(result, 'repo/child-process-injection').length, 0);
+});
+
+test('repo/child-process-injection still flags execSync on a regex-named receiver', async (t) => {
+  const result = await scanTree(t, {
+    'src/hash.js': [
+      `import { execSync } from 'node:child_process';`,
+      'const NAME = /^md5/i;',
+      'NAME.execSync(cmd + x);',
+    ].join('\n') + '\n',
+  });
+  assert.equal(byRule(result, 'repo/child-process-injection').length, 1);
+});
+
+test('repo/child-process-injection keeps finding real child_process exec calls', async (t) => {
+  const result = await scanTree(t, {
+    'src/bare.js': `import { exec } from 'node:child_process';\nexec(cmd + x);\n`,
+    'src/receiver.js': `const cp = require('node:child_process');\ncp.exec(cmd + x);\n`,
+    'src/module.js': `import child_process from 'node:child_process';\nchild_process.exec(cmd + x);\n`,
+    'src/require.js': `require('child_process').exec(cmd + x);\nrequire('node:child_process').exec(cmd + x);\n`,
+    'src/unknown.js': `const cp = require('node:child_process');\nconst tool = makeTool();\ntool.exec(cmd + x);\n`,
+    'src/alias.js': `import { exec as run } from 'node:child_process';\nrun(cmd + x);\n`,
+  });
+  const findings = byRule(result, 'repo/child-process-injection');
+  assert.deepEqual(
+    findings.map((finding) => finding.file).sort(),
+    ['src/bare.js', 'src/module.js', 'src/receiver.js', 'src/require.js', 'src/require.js', 'src/unknown.js'],
+  );
+});
+
+test('repo/child-process-injection keeps exec calls that may not be on a regex', async (t) => {
+  const head = `const child = require('child_process');\n`;
+  const cases = {
+    'parameter.js': 'const cp = /^a/;\nfunction run(cp, x) { cp.exec(cmd + x); }\n',
+    'arrow.js': 'const cp = /^a/;\nconst run = (x, cp) => cp.exec(cmd + x);\n',
+    'rest.js': 'const cp = /^a/;\nfunction run(...cp) { cp.exec(cmd + x); }\n',
+    'catch.js': 'const cp = /^a/;\ntry { a(); } catch (cp) { cp.exec(cmd + x); }\n',
+    'destructured.js': 'function a() { const cp = /^a/; }\nconst { cp } = tools;\ncp.exec(cmd + x);\n',
+    'other-scope.js': `const cp = require('child_process');\nfunction run(x) { cp.exec(cmd + x); }\nfunction parse(text) { const cp = /^a/; return cp.exec(text); }\n`,
+    'imported.js': `import * as cp from 'child_process';\nfunction a() { const cp = /^a/; }\ncp.exec(cmd + x);\n`,
+    'let.js': 'let cp = /^a/;\ncp = child;\ncp.exec(cmd + x);\n',
+    'after-call.js': `const cp = RegExp('a') && child;\ncp.exec(cmd + x);\n`,
+    'after-call-line.js': `const cp = RegExp('a')\n  || child;\ncp.exec(cmd + x);\n`,
+    'member-of-call.js': `const cp = new RegExp('a').tool;\ncp.exec(cmd + x);\n`,
+    'after-literal.js': 'const cp = /a/ && child;\ncp.exec(cmd + x);\n',
+    'private.js': 'const cp = /^a/;\nclass A { #cp = child; run(x) { this.#cp.exec(cmd + x); } }\n',
+    'property.js': 'const cp = /^a/;\ntool. cp.exec(cmd + x);\ntool\n  .cp\n  .exec(cmd + x);\n',
+    'division.js': 'const b = 1;\nconst r = a / b / cp.exec(cmd + x);\n',
+    'letters.js': 'const cp = /^a/;\nécp.exec(cmd + x);\n',
+  };
+  const result = await scanTree(t, Object.fromEntries(Object.entries(cases).map(([name, text]) => [name, head + text])));
+  const found = new Set(byRule(result, 'repo/child-process-injection').map((finding) => finding.file));
+  assert.deepEqual([...found].sort(), Object.keys(cases).sort());
+  assert.equal(byRule(result, 'repo/child-process-injection').filter((finding) => finding.file === 'property.js').length, 2);
+});
+
+test('repo/child-process-injection ignores more ways to use a regex', async (t) => {
+  const head = `const child = require('child_process');\n`;
+  const result = await scanTree(t, {
+    'slashes.js': `${head}const m = /a\\/b[/"]/g.exec(text + x);\n`,
+    'optional.js': `${head}const RE = /a/;\nconst m = RE?.exec(text + x);\n`,
+    'lines.js': `${head}const RE = /a/\nconst m = RE\n  .exec(text + x);\n`,
+    'nested-call.js': `${head}const RE = new RegExp(join('(', list(1)), 'g');\nRE.lastIndex = 0;\nconst m = RE.exec(text + x);\n`,
+    'argument.js': `${head}const RE = /a/;\ntext.replace(RE, 'b');\ntext.match(RE);\nconst m = RE.exec(text + x);\n`,
+    'twice.js': `${head}function a() { const re = /a/; return re.exec(text + x); }\nfunction b() { const re = /b/; return re.exec(text + x); }\n`,
+    'typed.ts': `${head}const RE: RegExp = /a/;\nconst m = RE.exec(text + x);\n`,
+  });
+  assert.deepEqual(byRule(result, 'repo/child-process-injection'), []);
 });
 
 test('repo/missing-security-policy warns when no policy exists', async (t) => {
@@ -572,6 +790,40 @@ test('repo/committed-dotenv accepts placeholders with short numbers and plain lo
   assert.equal(byRule(result, 'repo/committed-dotenv').length, 0);
 });
 
+test('repo/committed-dotenv ignores masked values and examples cut short after a key prefix', async (t) => {
+  const result = await scanTree(t, {
+    '.env.example': [
+      'API_KEY=sk-...',
+      'PASSWORD=*****',
+      'TOKEN=xxxxxxxx',
+      'UPPER=XXXXXXXX',
+      'PUBLISHABLE_KEY=sb_publishable_...',
+      'QUOTED_KEY="sk-..."',
+      'MASKED="**********"',
+      'COMMENTED=sk-... # example',
+    ].join('\n') + '\n',
+  });
+
+  assert.equal(byRule(result, 'repo/committed-dotenv').length, 0);
+});
+
+test('repo/committed-dotenv still reports near misses of masked and cut short values', async (t) => {
+  for (const value of [
+    'sk-abc123...',
+    'sk-...abc123',
+    'sb_publishable_...abcdef1234567890',
+    'sb_publishable_Q7mK2vP9xR4tB8nW3zL6aH5c',
+    'sb_publishable_xxxxK3m9pQ7rT2wZ8vB5nY1',
+    'xxxxxxxx9fK2mQ7rT4wZ8vB5',
+    '********mX4kP9qL2',
+    'XXXXXXXX9',
+    'hunter2...',
+  ]) {
+    const result = await scanTree(t, { '.env': `API_KEY=${value}\n` });
+    assert.equal(byRule(result, 'repo/committed-dotenv').length, 1, value);
+  }
+});
+
 test('repo/tls-reject-unauthorized-false flags NODE_TLS_REJECT_UNAUTHORIZED set to 0', async (t) => {
   for (const source of [
     "process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';\n",
@@ -858,6 +1110,95 @@ test('repo/python-tempfile-mktemp stays fast on broken files', async (t) => {
   assert.ok(performance.now() - start < 5000);
 });
 
+const SSL_RULE = 'repo/python-ssl-unverified-context';
+
+test('repo/python-ssl-unverified-context flags calls and default context assignments', async (t) => {
+  const result = await scanTree(t, {
+    'module.py': [
+      'import ssl',
+      'ctx = ssl._create_unverified_context()',
+      'other = ssl . _create_unverified_context()',
+    ].join('\n') + '\n',
+    'alias.py': 'import os, ssl as tls\nctx = tls._create_unverified_context()\n',
+    'direct.py': 'from ssl import _create_unverified_context\nctx = _create_unverified_context()\n',
+    'renamed.py': 'from ssl import (\n    _create_unverified_context as unverified,\n)\nctx = unverified()\n',
+    'kept.py': [
+      'import ssl',
+      'try:',
+      '    _create_unverified_https_context = ssl._create_unverified_context',
+      'except AttributeError:',
+      '    pass',
+      'else:',
+      '    ssl._create_default_https_context = _create_unverified_https_context',
+    ].join('\n') + '\n',
+    'joined.py': [
+      'import ssl',
+      'ctx = ssl.\\',
+      '    _create_unverified_context()',
+      'ssl._create_default_https_context = \\',
+      '    ssl._create_unverified_context',
+      'ssl._create_default_https_context = (',
+      '    ssl._create_unverified_context)',
+      'unverified = (ssl._create_unverified_context)',
+      'other = unverified \\',
+      '    ()',
+    ].join('\r\n') + '\r\n',
+    'called.py': 'import ssl\nssl._create_default_https_context = ssl._create_unverified_context()\n',
+    'assign.py': 'import ssl\nssl._create_default_https_context = ssl._create_unverified_context\n',
+    'assign-direct.py': 'from ssl import _create_unverified_context\nssl._create_default_https_context = _create_unverified_context\n',
+    'assign-alias.py': 'import ssl as tls\ntls._create_default_https_context = tls._create_unverified_context\n',
+  });
+  const findings = byRule(result, SSL_RULE);
+  assert.deepEqual(findings.map((f) => [f.file, f.line, f.column]), [
+    ['alias.py', 2, 7],
+    ['assign-alias.py', 2, 1],
+    ['assign-direct.py', 2, 1],
+    ['assign.py', 2, 1],
+    ['called.py', 2, 37],
+    ['direct.py', 2, 7],
+    ['joined.py', 2, 7],
+    ['joined.py', 4, 1],
+    ['joined.py', 6, 1],
+    ['joined.py', 9, 9],
+    ['kept.py', 7, 5],
+    ['module.py', 2, 7],
+    ['module.py', 3, 9],
+    ['renamed.py', 4, 7],
+  ]);
+  assert.equal(findings[0].severity, 'error');
+  assert.equal(findings[0].cwe, 'CWE-295');
+  assert.match(findings[0].message, /certificate verification/);
+});
+
+test('repo/python-ssl-unverified-context ignores clean inputs and near misses', async (t) => {
+  const result = await scanTree(t, {
+    'safe.py': [
+      'import ssl',
+      'context = ssl.create_default_context()',
+      'ssl._create_default_https_context = ssl.create_default_context',
+      'ssl._create_default_https_context == ssl._create_unverified_context',
+      'ssl._create_default_https_context = helper',
+      'ssl._create_default_https_context += ssl._create_unverified_context',
+    ].join('\n') + '\n',
+    'text.py': [
+      'import ssl',
+      '# ssl._create_unverified_context()',
+      'DOC = """from ssl import _create_unverified_context"""',
+      "MSG = 'ssl._create_unverified_context()'",
+      'ssl._create_default_https_context = None',
+    ].join('\n') + '\n',
+    'kept.py': 'import ssl\nmake = ssl.create_default_context\nssl._create_default_https_context = make\nmake()\n',
+    'other.py': 'import other\nother._create_unverified_context()\n',
+    'unimported.py': 'ssl._create_unverified_context()\nssl._create_default_https_context = ssl._create_unverified_context\n',
+    'imported-other.py': 'from helpers import _create_unverified_context\n_create_unverified_context()\n',
+    'relative.py': 'from .ssl import _create_unverified_context\n_create_unverified_context()\n',
+    'wrong-alias.py': 'import ssl as tls\nssl._create_unverified_context()\nssl._create_default_https_context = ssl._create_unverified_context\n',
+    'defined.py': 'from ssl import _create_unverified_context\n\nclass Contexts:\n    def _create_unverified_context(self):\n        pass\n',
+    'other.txt': 'import ssl\nssl._create_unverified_context()\n',
+  });
+  assert.deepEqual(byRule(result, SSL_RULE), []);
+});
+
 const FLASK_RULE = 'repo/python-flask-debug-true';
 
 test('repo/python-flask-debug-true flags run on an app made with Flask', async (t) => {
@@ -1138,6 +1479,153 @@ test('repo/python-marshal-loads caps findings and handles unfinished calls', asy
   const findings = byRule(result, MARSHAL_RULE);
   assert.equal(findings.filter((finding) => finding.file === 'many.py').length, 50);
   assert.equal(findings.filter((finding) => finding.file === 'broken.py').length, 1);
+});
+
+test('repo/dangerous-html-sink reports every form of assignment', async (t) => {
+  const lines = [
+    'node.innerHTML += value;',
+    'node.outerHTML+=value;',
+    'node.innerHTML ??= value;',
+    'node.innerHTML ||= value;',
+    'node.innerHTML &&= value;',
+    'node.innerHTML += "<b>" + value;',
+    'if (node.innerHTML == other) node.innerHTML += value;',
+  ];
+  const quiet = ['node.innerHTML += "<br>";', 'node.innerHTML ??= null;', 'const sum = node.innerHTML + value;', 'if (node.innerHTML || value) {}'];
+  const markup = '<script>\nnode.innerHTML += value;\n</script>\n';
+  const result = await scanTree(t, { 'src/app.js': [...lines, ...quiet].join('\n') + '\n', 'index.html': markup });
+  const findings = byRule(result, 'repo/dangerous-html-sink');
+  assert.deepEqual(findings.filter((finding) => finding.file === 'src/app.js').map((finding) => finding.line), [1, 2, 3, 4, 5, 6, 7]);
+  assert.deepEqual(findings.filter((finding) => finding.file === 'index.html').map((finding) => finding.line), [2]);
+});
+
+test('repo/dangerous-html-sink ignores a comparison with innerHTML', async (t) => {
+  const result = await scanTree(t, {
+    'src/app.js': [
+      'if (node.innerHTML == "") {}',
+      'if (node.innerHTML === saved) {}',
+      'const same = node.outerHTML == other;',
+      'if (node.innerHTML != value) {}',
+      'node.innerHTML = saved;',
+    ].join('\n') + '\n',
+  });
+  assert.deepEqual(byRule(result, 'repo/dangerous-html-sink').map((finding) => finding.line), [5]);
+});
+
+test('repo/hardcoded-token reports encrypted and PGP private key blocks', async (t) => {
+  for (const kind of ['ENCRYPTED PRIVATE KEY', 'PGP PRIVATE KEY BLOCK']) {
+    const result = await scanTree(t, {
+      'key.txt': `-----BEGIN ${kind}-----\n${PEM_BODY}\n-----END ${kind}-----\n`,
+      'docs.md': `The file must start with \`-----BEGIN ${kind}-----\`.\n`,
+      'public.txt': `-----BEGIN PGP PUBLIC KEY BLOCK-----\n${PEM_BODY}\n-----END PGP PUBLIC KEY BLOCK-----\n`,
+    });
+    assert.deepEqual(byRule(result, 'repo/hardcoded-token').map((finding) => finding.file), ['key.txt'], kind);
+  }
+});
+
+test('repo/committed-dotenv reads lines that end with a lone carriage return', async (t) => {
+  const result = await scanTree(t, {
+    'a/.env': 'DEBUG=true\rAPI_KEY=synthetic-secret-123\r',
+    'b/.env': 'DEBUG=true\n\rAPI_KEY=synthetic-secret-123\n',
+    'c/.env': 'DEBUG=true\r# API_KEY=synthetic-secret-123\r',
+  });
+  assert.deepEqual(
+    byRule(result, 'repo/committed-dotenv').map(({ file, line, column }) => [file, line, column]),
+    [['a/.env', 1, 12], ['b/.env', 2, 2]],
+  );
+});
+
+const XML_RULE = 'repo/python-xml-etree-unsafe';
+
+test('repo/python-xml-etree-unsafe flags calls that read XML', async (t) => {
+  const result = await scanTree(t, {
+    'et.py': [
+      'import xml.etree.ElementTree',
+      'import xml.etree.ElementTree as ET',
+      'from xml.etree import ElementTree, ElementTree as tree',
+      'from xml.etree.ElementTree import (',
+      '    parse,',
+      '    fromstring as read,',
+      ')',
+      'a = xml.etree.ElementTree.parse(path)',
+      'b = ET.iterparse(path)',
+      'c = ElementTree.XML(body)',
+      'd = tree . fromstringlist(parts)',
+      'e = parse("upload.xml")',
+      'f = read(body)',
+      'g = ET.fromstring(f"<a>{name}</a>")',
+      'h = ET.fromstring("<a>" + name + "</a>")',
+    ].join('\n') + '\n',
+    'dom.py': 'from xml.dom import minidom as md, pulldom\nmd.parseString(body)\npulldom.parse(path)\n',
+    'sax.py': 'import xml.sax, os\nxml.sax.parse(path, handler)\nreader = xml.sax.make_parser()\n',
+    'expat.py': 'from xml.parsers.expat import *\np = ParserCreate()\n',
+    'late.py': 'def load(body):\n    from xml import etree\n    return etree.ElementTree.fromstring(body)\n',
+  });
+
+  const findings = byRule(result, XML_RULE);
+  assert.deepEqual(
+    findings.map((f) => [f.file, f.line, f.column]),
+    [
+      ['dom.py', 2, 1], ['dom.py', 3, 1],
+      ['et.py', 8, 5], ['et.py', 9, 5], ['et.py', 10, 5], ['et.py', 11, 5],
+      ['et.py', 12, 5], ['et.py', 13, 5], ['et.py', 14, 5], ['et.py', 15, 5],
+      ['expat.py', 2, 5],
+      ['late.py', 3, 12],
+      ['sax.py', 2, 1], ['sax.py', 3, 10],
+    ],
+  );
+  assert.equal(findings[0].severity, 'warning');
+  assert.equal(findings[0].cwe, 'CWE-776');
+  assert.match(findings[0].message, /^xml\.dom\.minidom\.parseString .*defusedxml/);
+});
+
+test('repo/python-xml-etree-unsafe keeps safe uses of the same modules clean', async (t) => {
+  const result = await scanTree(t, {
+    'write.py': 'import xml.etree.ElementTree as ET\nroot = ET.Element("a")\nET.tostring(root)\nET.ElementTree(root).write("a.xml")\n',
+    'fixed.py': [
+      'import xml.etree.ElementTree as ET',
+      'ET.fromstring("<a/>")',
+      'ET.fromstring(',
+      "    b'<a/>',",
+      ')',
+      'ET.XML(r"" "" "<a>\n</a>" "" "")'.replaceAll('" "', '"'),
+    ].join('\n') + '\n',
+    'fallback.py': 'try:\n    import defusedxml.ElementTree as ET\nexcept ImportError:\n    import xml.etree.ElementTree as ET\nET.parse(path)\n',
+    'defused.py': 'import defusedxml\nimport xml.etree.ElementTree as ET\ndefusedxml.defuse_stdlib()\nET.parse(path)\n',
+    'other.py': 'import xml.etree.ElementTree\nfrom lxml import etree as ET\nET.parse(path)\nself.xml.etree.ElementTree.parse(path)\nparse(path)\n',
+    'relative.py': 'from .xml.etree import ElementTree\nElementTree.parse(path)\n',
+  });
+  assert.deepEqual(byRule(result, XML_RULE), []);
+});
+
+test('repo/python-xml-etree-unsafe ignores defusedxml and non-code mentions', async (t) => {
+  const result = await scanTree(t, {
+    'safe.py': [
+      'import defusedxml.ElementTree as ET',
+      'from defusedxml import minidom',
+      'from defusedxml import pulldom',
+      'from defusedxml.sax import make_parser',
+      'from defusedxml.expatreader import create_parser',
+      'import xml.etree.ElementPath',
+      'from xml.dom import Node',
+      'from xml.parsers import expat_errors',
+      'ET.parse(path)',
+      'minidom.parseString(body)',
+      'pulldom.parse(path)',
+      'make_parser()',
+    ].join('\n') + '\n',
+    'text.py': [
+      'import xml.etree.ElementTree as ET',
+      '# ET.parse(path)',
+      'DOC = """',
+      'ET.parse(path)',
+      '"""',
+      "MSG = 'ET.parse(path)'",
+    ].join('\n') + '\n',
+    'other.txt': 'from xml.sax import parse\nparse(path)\n',
+  });
+
+  assert.equal(byRule(result, XML_RULE).length, 0);
 });
 
 const VERIFY_RULE = 'repo/python-verify-false';

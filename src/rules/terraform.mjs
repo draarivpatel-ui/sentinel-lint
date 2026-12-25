@@ -1,65 +1,201 @@
 import { defineRule } from '../rule-api.mjs';
-import { reportFindingLimit } from './helpers.mjs';
+import { positionAt, reportFindingLimit } from './helpers.mjs';
 
 const DOCS = 'docs/rules.md#';
 
 const MAX_FINDINGS_PER_FILE = 100;
 const ACCESS_BLOCK = 'aws_s3_bucket_public_access_block';
 
+const PUBLIC_ACL_NAMES = new Set(['acl', 'block_public_acls']);
+const EBS_NAMES = new Set(['encrypted']);
+const RDS_ENCRYPTION_NAMES = new Set(['storage_encrypted']);
+const RDS_RESOURCE_TYPES = new Set(['aws_db_instance', 'aws_rds_cluster']);
+const RDS_PUBLICLY_ACCESSIBLE_NAMES = new Set(['publicly_accessible']);
+const RDS_PUBLIC_RESOURCE_TYPES = new Set(['aws_db_instance', 'aws_rds_cluster_instance']);
+const KMS_ROTATION_NAMES = new Set([
+  'enable_key_rotation',
+  'customer_master_key_spec',
+  'key_usage',
+  'custom_key_store_id',
+]);
+// The names of the rules that need no lists. A new rule of that kind adds its names.
+const SETTING_NAMES = new Set([
+  ...PUBLIC_ACL_NAMES,
+  ...EBS_NAMES,
+  ...RDS_ENCRYPTION_NAMES,
+  ...RDS_PUBLICLY_ACCESSIBLE_NAMES,
+  ...KMS_ROTATION_NAMES,
+]);
 const PUBLIC_ACL_VALUES = [
   'public-read',
   'public-read-write',
   'website',
 ];
 
-// The parts of a line that matter here, read from left to right. Strings and
-// comments come as one piece, so nothing inside them counts as code.
-const TOKEN_RE = new RegExp([
-  /resource\s+"(?<resource>[^"]*)"\s+"[^"]*"\s*\{/,
-  /(?<![\w.-])(?<name>acl|block_public_acls)\s*=(?!=)\s*(?:"(?<text>[^"]*)"|(?<word>\w+))/,
-  /"(?:\\.|[^"\\])*"?/,
-  /<<-?(?<heredoc>\w+)/,
-  /(?<comment>\/\*)/,
-  /(?:#|\/\/).*/,
-  /(?<brace>[{}])/,
-].map((part) => part.source).join('|'), 'g');
+// The parts of Terraform code that matter here, read from left to right.
+const CODE_RE =
+  /(?<skip>[^\S\n]+|(?:#|\/\/)[^\n]*)|\/\*|<<-?(?<heredoc>[\p{L}_][\p{L}\p{N}_-]*)[^\n]*|(?<word>[\p{L}\p{N}_][\p{L}\p{N}_-]*)|[=!<>]=|=>|[^]/gu;
+// The parts of a string: escapes, the start of an interpolation, its end and the end of the line.
+const STRING_RE = /\\[^\n]|\$\$\{|%%\{|[$%]\{|"|\n/g;
 
-/** The assignments of both settings, each with the resource block around it. */
-function readAssignments(lines) {
+/** Where the line stands that ends a heredoc, the one that holds only its name. Its text starts at `start`. */
+function heredocEnd(text, start, name) {
+  let from = start;
+  while (from < text.length) {
+    const newline = text.indexOf('\n', from);
+    const end = newline === -1 ? text.length : newline;
+    if (text.slice(from, end).trim() === name) return end;
+    from = end + 1;
+  }
+  return text.length;
+}
+
+/**
+ * The assignments `name = value` of a Terraform file for the wanted names, outside
+ * strings, comments and heredocs. Each has its value as `text` for a plain string,
+ * as `word`, or as `list` with the plain strings that are whole items of a list. The
+ * `block` around it is `{ type, labels, parent, offset }`. An object and every other
+ * pair of braces is a block with the type null.
+ * Only the names in `listNames` get a `list`; an object in another list is read like the rest.
+ */
+function readAssignments(text, names, listNames = names) {
   const found = [];
-  const blocks = [];
-  let heredoc = null;
-  let inComment = false;
+  // Strings, and the interpolations in them. An interpolation keeps what was read around it.
+  const open = [];
+  let block = null;
+  // The words of this line that can be the head of a block, such as `resource "type" "name"`.
+  let head = [];
+  // The assignment whose value comes next.
+  let pending = null;
+  // The list that is the value of an assignment: its plain strings as `items`, the string
+  // that is an item when a comma or the end follows, and whether an item can start here.
+  let list = null;
+  let afterDot = false;
+  let index = 0;
 
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index];
-    if (heredoc !== null) {
-      if (line.trim() === heredoc) heredoc = null;
+  const readString = (string) => {
+    STRING_RE.lastIndex = index;
+    const match = STRING_RE.exec(text);
+    index = match === null ? text.length : STRING_RE.lastIndex;
+    if (match === null) return;
+    if (match[0] === '${' || match[0] === '%{') {
+      string.plain = false;
+      open.push({ kind: 'interpolation', head, pending, block });
+      head = [];
+      pending = null;
+      block = null;
+    } else if (match[0] === '\n') {
+      // A string ends on its line, so this one is broken.
+      open.pop();
+      head = [];
+      pending = null;
+    } else if (match[0] === '"') {
+      open.pop();
+      const value = string.plain ? text.slice(string.start, match.index) : undefined;
+      if (list !== null && open.length === 0) {
+        list.item = list.fresh ? value : undefined;
+        list.fresh = false;
+      } else if (pending !== null) pending.text = value;
+      else if (head.length > 0) head.push({ value });
+      pending = null;
+    }
+  };
+
+  while (index < text.length) {
+    const top = open.at(-1);
+    if (top?.kind === 'string') {
+      readString(top);
       continue;
     }
-
-    TOKEN_RE.lastIndex = 0;
-    for (;;) {
-      if (inComment) {
-        const end = line.indexOf('*/', TOKEN_RE.lastIndex);
-        if (end === -1) break;
-        inComment = false;
-        TOKEN_RE.lastIndex = end + 2;
-      }
-      const match = TOKEN_RE.exec(line);
-      if (match === null) break;
-      const { resource, name, text, word, brace, comment } = match.groups;
-      if (resource !== undefined) blocks.push(resource);
-      else if (brace === '{') blocks.push(null);
-      else if (brace === '}') blocks.pop();
-      else if (comment !== undefined) inComment = true;
-      else if (match.groups.heredoc !== undefined) heredoc = match.groups.heredoc;
-      else if (name !== undefined) {
-        found.push({ name, text, word, resource: blocks.at(-1), line: index + 1, column: match.index + 1 });
-      }
+    CODE_RE.lastIndex = index;
+    const match = CODE_RE.exec(text);
+    const { word, heredoc, skip } = match.groups;
+    index = CODE_RE.lastIndex;
+    if (skip !== undefined) continue;
+    if (match[0] === '/*') {
+      const end = text.indexOf('*/', index);
+      index = end === -1 ? text.length : end + 2;
+      continue;
     }
+    const dotted = afterDot;
+    afterDot = match[0] === '.';
+    if (match[0] === '"') {
+      open.push({ kind: 'string', start: index, plain: true });
+      continue;
+    }
+    // The value can stand in brackets.
+    if (match[0] === '(' && pending !== null) continue;
+    if (match[0] === '[' && pending !== null && listNames.has(pending.name)) {
+      pending.list = [];
+      list = { items: pending.list, item: undefined, fresh: true, depth: 1 };
+      pending = null;
+      continue;
+    }
+    if (list !== null && top === undefined) {
+      if (match[0] === '\n') continue;
+      if (list.depth === 1 && (match[0] === ',' || match[0] === ']')) {
+        if (list.item !== undefined) list.items.push(list.item);
+        list.fresh = true;
+      } else {
+        list.fresh = false;
+      }
+      list.item = undefined;
+      if (heredoc !== undefined) index = heredocEnd(text, index + 1, heredoc);
+      else if ('[({'.includes(match[0])) list.depth += 1;
+      else if ('])}'.includes(match[0])) list.depth -= 1;
+      if (list.depth === 0) {
+        list = null;
+        head = [];
+      }
+      continue;
+    }
+    // A negative number, such as the protocol -1.
+    if (match[0] === '-' && pending !== null) {
+      pending.word = '-';
+      continue;
+    }
+    if (word !== undefined && pending === null && !dotted) {
+      head.push({ value: word, offset: match.index });
+      continue;
+    }
+    if (word !== undefined && pending !== null) pending.word = (pending.word ?? '') + word;
+    pending = null;
+
+    if (heredoc !== undefined) {
+      index = heredocEnd(text, index + 1, heredoc);
+    } else if (match[0] === '=' && head.length === 1 && open.length === 0 && names.has(head[0].value)) {
+      pending = { name: head[0].value, text: undefined, word: undefined, list: undefined, block, offset: head[0].offset };
+      found.push(pending);
+    } else if (match[0] === '{') {
+      block = {
+        type: head[0]?.value ?? null,
+        labels: head.slice(1).map((label) => label.value),
+        parent: block,
+        offset: head[0]?.offset ?? match.index,
+      };
+    } else if (match[0] === '}' && block !== null) {
+      block = block.parent;
+    } else if (match[0] === '}' && top !== undefined) {
+      open.pop();
+      ({ head, pending, block } = top);
+      continue;
+    }
+    head = [];
   }
   return found;
+}
+
+// Every rule for one setting needs the same reading, so each file is read once for all of them.
+const settings = new WeakMap();
+
+/** The assignments of the wanted names in the file of `ctx`. The names must be in SETTING_NAMES. */
+function settingsOf(ctx, names) {
+  let found = settings.get(ctx.file);
+  if (found === undefined) {
+    found = readAssignments(ctx.text, SETTING_NAMES, PUBLIC_ACL_NAMES);
+    settings.set(ctx.file, found);
+  }
+  return found.filter((assignment) => names.has(assignment.name));
 }
 
 const publicBucketAcl = defineRule({
@@ -76,11 +212,11 @@ const publicBucketAcl = defineRule({
   appliesTo: ['**/*.tf'],
   check(ctx) {
     const findings = [];
-    for (const { name, text, word, resource, line, column } of readAssignments(ctx.lines)) {
+    for (const { name, text, word, block, offset } of settingsOf(ctx, PUBLIC_ACL_NAMES)) {
       let message;
       if (name === 'acl' && PUBLIC_ACL_VALUES.includes(text)) {
         message = `S3 bucket ACL "${text}" grants public access. Remove the public ACL and keep the bucket private.`;
-      } else if (name === 'block_public_acls' && word === 'false' && resource === ACCESS_BLOCK) {
+      } else if (name === 'block_public_acls' && word === 'false' && block?.type === 'resource' && block.labels[0] === ACCESS_BLOCK) {
         message = 'S3 public access block disables blocking public ACLs. Set block_public_acls to true.';
       } else {
         continue;
@@ -89,10 +225,291 @@ const publicBucketAcl = defineRule({
         reportFindingLimit(ctx, MAX_FINDINGS_PER_FILE);
         break;
       }
-      findings.push({ line, column, message });
+      findings.push({ ...positionAt(ctx.text, offset), message });
     }
     return findings;
   },
 });
 
-export const terraformRules = Object.freeze([publicBucketAcl]);
+const unencryptedEbsVolume = defineRule({
+  id: 'terraform/unencrypted-ebs-volume',
+  title: 'EBS volume explicitly disables encryption',
+  category: 'terraform',
+  severity: 'warning',
+  cwe: 'CWE-311',
+  docsUrl: DOCS + 'terraformunencrypted-ebs-volume',
+  rationale: 'Unencrypted EBS volumes can expose data at rest to unauthorized access.',
+  fix: 'Set encrypted = true on the EBS volume and use an appropriate KMS key.',
+  appliesTo: ['**/*.tf'],
+  check(ctx) {
+    const findings = [];
+    for (const { text, word, block, offset } of settingsOf(ctx, EBS_NAMES)) {
+      // Terraform reads the string "false" as the value false.
+      if ((word ?? text) !== 'false' || block?.type !== 'resource' || block.labels[0] !== 'aws_ebs_volume') continue;
+      if (findings.length === MAX_FINDINGS_PER_FILE) {
+        reportFindingLimit(ctx, MAX_FINDINGS_PER_FILE);
+        break;
+      }
+      findings.push({
+        ...positionAt(ctx.text, offset),
+        message: 'EBS volume sets encrypted = false, leaving data unencrypted at rest. Set encrypted = true.',
+      });
+    }
+    return findings;
+  },
+});
+
+const unencryptedRdsInstance = defineRule({
+  id: 'terraform/unencrypted-rds-instance',
+  title: 'RDS storage encryption is disabled',
+  category: 'terraform',
+  severity: 'warning',
+  cwe: 'CWE-311',
+  docsUrl: DOCS + 'terraformunencrypted-rds-instance',
+  rationale:
+    'RDS instances and clusters with explicit storage encryption disabled store data and snapshots unencrypted at rest. This can expose sensitive data if the underlying storage is accessed without authorization.',
+  fix:
+    'Set storage_encrypted = true. An existing instance has to be restored from an encrypted copy of its snapshot, because the setting cannot be changed in place.',
+  appliesTo: ['**/*.tf'],
+  check(ctx) {
+    const findings = [];
+    for (const { text, word, block, offset } of settingsOf(ctx, RDS_ENCRYPTION_NAMES)) {
+      // Terraform reads the string "false" as the value false.
+      if ((word ?? text) !== 'false' || block?.type !== 'resource' || !RDS_RESOURCE_TYPES.has(block.labels[0])) {
+        continue;
+      }
+      if (findings.length === MAX_FINDINGS_PER_FILE) {
+        reportFindingLimit(ctx, MAX_FINDINGS_PER_FILE);
+        break;
+      }
+      findings.push({
+        ...positionAt(ctx.text, offset),
+        message: 'RDS resource explicitly disables storage encryption. Set storage_encrypted to true.',
+      });
+    }
+    return findings;
+  },
+});
+
+const rdsPubliclyAccessible = defineRule({
+  id: 'terraform/rds-publicly-accessible',
+  title: 'RDS instance is publicly accessible',
+  category: 'terraform',
+  severity: 'error',
+  cwe: 'CWE-284',
+  docsUrl: DOCS + 'terraformrds-publicly-accessible',
+  rationale:
+    'An RDS instance with publicly_accessible enabled gets a public address, so only its security group keeps the internet out. Public database endpoints increase exposure to brute force, vulnerability scanning and unauthorized access.',
+  fix:
+    'Set publicly_accessible = false and place the database in private subnets. Expose access only through controlled application or bastion paths.',
+  appliesTo: ['**/*.tf'],
+  check(ctx) {
+    const findings = [];
+    for (const { text, word, block, offset } of settingsOf(ctx, RDS_PUBLICLY_ACCESSIBLE_NAMES)) {
+      // Terraform reads the string "true" as the value true.
+      if ((word ?? text) !== 'true' || block?.type !== 'resource' || !RDS_PUBLIC_RESOURCE_TYPES.has(block.labels[0])) {
+        continue;
+      }
+      if (findings.length === MAX_FINDINGS_PER_FILE) {
+        reportFindingLimit(ctx, MAX_FINDINGS_PER_FILE);
+        break;
+      }
+      findings.push({
+        ...positionAt(ctx.text, offset),
+        message: 'RDS instance sets publicly_accessible = true, so the database gets a public address. Set publicly_accessible to false.',
+      });
+    }
+    return findings;
+  },
+});
+
+/** Only symmetric encryption keys outside a custom key store can rotate. A variable may be any of the others. */
+function kmsKeyCannotRotate(values) {
+  // Terraform reads null as a setting that is not there.
+  const isOther = (name, usual) => {
+    const setting = values.get(name);
+    return setting !== undefined && setting.word !== 'null' && setting.text !== usual;
+  };
+  return (
+    isOther('customer_master_key_spec', 'SYMMETRIC_DEFAULT') ||
+    isOther('key_usage', 'ENCRYPT_DECRYPT') ||
+    isOther('custom_key_store_id', '')
+  );
+}
+
+const kmsKeyRotationDisabled = defineRule({
+  id: 'terraform/kms-key-rotation-disabled',
+  title: 'KMS key rotation is disabled',
+  category: 'terraform',
+  severity: 'warning',
+  cwe: 'CWE-324',
+  docsUrl: DOCS + 'terraformkms-key-rotation-disabled',
+  rationale:
+    'A KMS key with automatic rotation disabled keeps using the same key material indefinitely. Regular rotation limits the amount of data protected by one key version and reduces exposure if key material is compromised.',
+  fix:
+    'Set enable_key_rotation = true on the aws_kms_key resource so AWS rotates the key material automatically each year.',
+  appliesTo: ['**/*.tf'],
+  check(ctx) {
+    const groups = new Map();
+    for (const assignment of settingsOf(ctx, KMS_ROTATION_NAMES)) {
+      if (assignment.block === null) continue;
+      let group = groups.get(assignment.block);
+      if (group === undefined) {
+        group = { block: assignment.block, values: new Map(), rotation: [] };
+        groups.set(assignment.block, group);
+      }
+      if (assignment.name === 'enable_key_rotation') group.rotation.push(assignment);
+      else group.values.set(assignment.name, assignment);
+    }
+
+    const findings = [];
+    const ordered = [...groups.values()].sort((a, b) => a.block.offset - b.block.offset);
+    for (const { block, values, rotation } of ordered) {
+      if (block.type !== 'resource' || block.labels[0] !== 'aws_kms_key') continue;
+      if (kmsKeyCannotRotate(values)) continue;
+      for (const { text, word, offset } of rotation) {
+        // Terraform reads the string "false" as the value false.
+        if ((word ?? text) !== 'false') continue;
+        if (findings.length === MAX_FINDINGS_PER_FILE) {
+          reportFindingLimit(ctx, MAX_FINDINGS_PER_FILE);
+          return findings;
+        }
+        findings.push({
+          ...positionAt(ctx.text, offset),
+          message: 'KMS key explicitly disables automatic key rotation. Set enable_key_rotation to true.',
+        });
+      }
+    }
+    return findings;
+  },
+});
+
+const SECURITY_GROUP_NAMES = new Set([
+  'type',
+  'from_port',
+  'to_port',
+  'protocol',
+  'ip_protocol',
+  'cidr_blocks',
+  'ipv6_cidr_blocks',
+  'cidr_ipv4',
+  'cidr_ipv6',
+]);
+const PUBLIC_CIDRS = new Set(['0.0.0.0/0', '::/0']);
+// The protocols that carry neither SSH nor RDP, by name and by number.
+const OTHER_PROTOCOLS = new Set(['udp', '17', 'icmp', '1', 'icmpv6', '58']);
+const CIDR_NAMES = ['cidr_blocks', 'ipv6_cidr_blocks', 'cidr_ipv4', 'cidr_ipv6'];
+
+function assignmentValue(assignment) {
+  return assignment.word ?? assignment.text;
+}
+
+function assignmentValues(assignment) {
+  if (assignment === undefined) return [];
+  const values = [];
+  if (assignment.text !== undefined) values.push(assignment.text);
+  if (assignment.word !== undefined) values.push(assignment.word);
+  if (Array.isArray(assignment.list)) values.push(...assignment.list);
+  return values;
+}
+
+function portNumber(assignment) {
+  const value = assignment === undefined ? undefined : assignmentValue(assignment);
+  return typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : null;
+}
+
+function portExposed(from, to, port) {
+  return from === port || to === port || (from !== null && to !== null && from <= port && port <= to);
+}
+
+function publicCidrs(attrs) {
+  const found = [];
+  for (const name of CIDR_NAMES) {
+    for (const value of assignmentValues(attrs.get(name))) {
+      if (PUBLIC_CIDRS.has(value) && !found.includes(value)) found.push(value);
+    }
+  }
+  return found;
+}
+
+function ingressRuleKind(block) {
+  // The settings of `dynamic "ingress"` stand in its `content` block.
+  const dynamic = block.type === 'content' && block.parent?.type === 'dynamic' && block.parent.labels[0] === 'ingress';
+  const owner = dynamic ? block.parent.parent : block.type === 'ingress' ? block.parent : null;
+  if (owner?.type === 'resource' && owner.labels[0] === 'aws_security_group') return 'inline';
+  if (block.type !== 'resource') return null;
+  if (block.labels[0] === 'aws_vpc_security_group_ingress_rule') return 'ingress-rule';
+  if (block.labels[0] === 'aws_security_group_rule') return 'security-group-rule';
+  return null;
+}
+
+const openSecurityGroupIngress = defineRule({
+  id: 'terraform/open-security-group-ingress',
+  title: 'Security group ingress is open to the internet',
+  category: 'terraform',
+  severity: 'critical',
+  cwe: 'CWE-284',
+  docsUrl: DOCS + 'terraformopen-security-group-ingress',
+  rationale:
+    'Security group ingress rules that expose SSH, RDP or every port to 0.0.0.0/0 or ::/0 allow any internet host to reach administrative services or the full port range.',
+  fix: 'Restrict cidr_blocks, ipv6_cidr_blocks, cidr_ipv4 or cidr_ipv6 to trusted addresses and narrow the port range to the ports you need.',
+  appliesTo: ['**/*.tf'],
+  check(ctx) {
+    const groups = new Map();
+    for (const assignment of readAssignments(ctx.text, SECURITY_GROUP_NAMES)) {
+      if (assignment.block === null) continue;
+      let group = groups.get(assignment.block);
+      if (group === undefined) {
+        group = { block: assignment.block, values: new Map() };
+        groups.set(assignment.block, group);
+      }
+      group.values.set(assignment.name, assignment);
+    }
+
+    const findings = [];
+    const ordered = [...groups.values()].sort((a, b) => a.block.offset - b.block.offset);
+    for (const { block, values } of ordered) {
+      const kind = ingressRuleKind(block);
+      if (kind === null) continue;
+      if (kind === 'security-group-rule') {
+        const type = values.get('type');
+        if (type === undefined || assignmentValue(type) !== 'ingress') continue;
+      }
+
+      const from = portNumber(values.get('from_port'));
+      const to = portNumber(values.get('to_port'));
+      const setting = values.get('protocol') ?? values.get('ip_protocol');
+      const protocol = (setting === undefined ? undefined : assignmentValue(setting))?.toLowerCase();
+      const allPorts = (from === 0 && to === 65535) || protocol === '-1' || protocol === 'all';
+      const ssh = !allPorts && !OTHER_PROTOCOLS.has(protocol) && portExposed(from, to, 22);
+      const rdp = !allPorts && !OTHER_PROTOCOLS.has(protocol) && portExposed(from, to, 3389);
+      if (!allPorts && !ssh && !rdp) continue;
+
+      const cidrs = publicCidrs(values);
+      if (cidrs.length === 0) continue;
+
+      if (findings.length === MAX_FINDINGS_PER_FILE) {
+        reportFindingLimit(ctx, MAX_FINDINGS_PER_FILE);
+        break;
+      }
+      const exposes = [];
+      if (allPorts) exposes.push('all ports');
+      if (ssh) exposes.push('SSH (port 22)');
+      if (rdp) exposes.push('RDP (port 3389)');
+      findings.push({
+        ...positionAt(ctx.text, block.offset),
+        message: `Security group ingress exposes ${exposes.join(', ')} to ${cidrs.join(', ')}. Restrict the CIDR blocks to trusted networks and narrow the port range.`,
+      });
+    }
+    return findings;
+  },
+});
+
+export const terraformRules = Object.freeze([
+  publicBucketAcl,
+  unencryptedEbsVolume,
+  unencryptedRdsInstance,
+  rdsPubliclyAccessible,
+  kmsKeyRotationDisabled,
+  openSecurityGroupIngress,
+]);

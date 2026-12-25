@@ -6,8 +6,59 @@ All notable changes to sentinel-lint are documented in this file. The format is 
 
 ### Added
 
-- Added `container/compose-user-root`, which reports a Compose service that sets `user` to `root` or uid `0`. Contributed by [@s0um1kx](https://github.com/s0um1kx) in [#153](https://github.com/draarivpatel-ui/sentinel-lint/pull/153).
+- `sentinel-lint explain <rule-id>` prints the rule's section of the rule reference as plain text, with its default severity and the ignore comment. An unknown id exits 2 and names the closest known ids.
+- `scan --format agent` writes a short Markdown report for coding agents: the verdict first, each finding once with its fix and the matching explain command, identical findings grouped, at most 50 groups, and the exact command that checks the fixes again at the end. Text from the scanned repository is control stripped, kept on one line and capped.
+- `sentinel-lint mcp [root]` serves read only scan tools (`scan`, `explain_rule`, `list_rules`, `preview_fix`) over stdio with the Model Context Protocol, newline separated JSON-RPC 2.0 with the legacy handshake versions and the modern stateless version 2026-07-28. The server never loads project plugins, names every way a project config narrows the scan, and refuses paths that leave the root. Setup for Claude Code, Codex, Cursor and T3 Code is in `docs/agents.md`, and `skills/sentinel-lint/SKILL.md` ships the scan-explain-fix loop for agents.
+- `scan --changed [ref]` scans the whole repository but reports and fails only on findings in files changed against the revision (default `HEAD`), plus staged and untracked files. Every format says how many findings in unchanged files were left out (`summary.omittedUnchanged` in JSON, `runs[0].properties.omittedUnchanged` in SARIF). The diff never uses a shell, pins the file system monitor and hooks off and refuses a repository whose git config sets a filter command. [@thecodeworm](https://github.com/thecodeworm) tried to get past it and found seven ways a finding could be hidden, all closed before the release.
+
 - Added `repo/python-verify-false`, which reports `requests` and `httpx` calls with `verify=False`, which turns off the check of TLS certificates. Contributed by [@thecodeworm](https://github.com/thecodeworm) in [#103](https://github.com/draarivpatel-ui/sentinel-lint/pull/103).
+- Added `terraform/kms-key-rotation-disabled`, which reports a KMS key that sets `enable_key_rotation = false`, unless it is a kind of key that cannot rotate. Contributed by [@musaaak](https://github.com/musaaak) in [#184](https://github.com/draarivpatel-ui/sentinel-lint/pull/184).
+- Added `terraform/rds-publicly-accessible`, which reports an RDS instance that sets `publicly_accessible = true`. Contributed by [@musaaak](https://github.com/musaaak) in [#186](https://github.com/draarivpatel-ui/sentinel-lint/pull/186).
+- Added `repo/python-ssl-unverified-context`, which reports Python code that turns off certificate checks with `ssl._create_unverified_context`. Contributed by [@musaaak](https://github.com/musaaak) in [#183](https://github.com/draarivpatel-ui/sentinel-lint/pull/183).
+- Added `repo/python-xml-etree-unsafe`, which reports Python code that reads XML with the standard library instead of `defusedxml`. Contributed by [@musaaak](https://github.com/musaaak) in [#182](https://github.com/draarivpatel-ui/sentinel-lint/pull/182).
+- Added `terraform/open-security-group-ingress`, which reports AWS security group rules that open SSH, RDP or all ports to the whole internet. Contributed by [@musaaak](https://github.com/musaaak) in [#181](https://github.com/draarivpatel-ui/sentinel-lint/pull/181).
+- Added `terraform/unencrypted-rds-instance`, which reports an RDS instance or cluster that sets `storage_encrypted = false`. Contributed by [@musaaak](https://github.com/musaaak) in [#177](https://github.com/draarivpatel-ui/sentinel-lint/pull/177).
+- Added `terraform/unencrypted-ebs-volume`, which reports an EBS volume that sets `encrypted = false`. Contributed by [@atirupati7](https://github.com/atirupati7) in [#142](https://github.com/draarivpatel-ui/sentinel-lint/pull/142).
+- The text report names the config file that was used, below the scan root. Contributed by [@musaaak](https://github.com/musaaak) in [#176](https://github.com/draarivpatel-ui/sentinel-lint/pull/176).
+
+### Fixed
+
+- `repo/child-process-injection` no longer reports `exec` on a regular expression, such as `/^a/.exec(text + x)` or a `const` that holds one. Contributed by [@musaaak](https://github.com/musaaak) in [#122](https://github.com/draarivpatel-ui/sentinel-lint/pull/122).
+- `repo/dangerous-html-sink` no longer reports a value that is fixed as a whole: fixed strings joined with `+`, and a fixed string or `null` in brackets. Contributed by [@gravion-ux](https://github.com/gravion-ux) in [#175](https://github.com/draarivpatel-ui/sentinel-lint/pull/175).
+- `scan --output` with a path that cannot be written, such as a folder that does not exist, prints one line and exits with code 2 instead of an internal error with a stack trace. Contributed by [@vivekaashyap](https://github.com/vivekaashyap) in [#174](https://github.com/draarivpatel-ui/sentinel-lint/pull/174).
+- Dockerfiles in a folder named `build`, such as `build/Dockerfile` or `build/package/Dockerfile`, were skipped without a word. They are read now, and everything else in such a folder is still skipped. Contributed by [@thecodeworm](https://github.com/thecodeworm) in [#194](https://github.com/draarivpatel-ui/sentinel-lint/pull/194).
+- `container/curl-pipe-shell` no longer reports a command only because a package manager (`apt-get`, `apt`, `apk`, `yum` or `dnf`) appears in it twice. Contributed by [@thecodeworm](https://github.com/thecodeworm) in [#196](https://github.com/draarivpatel-ui/sentinel-lint/pull/196).
+- `repo/child-process-injection` no longer reports a file that mentions `child_process` only in a comment, such as one above an SQL `exec` call. A quoted module name such as `'child_process'` still counts, also in a comment. Contributed by [@thecodeworm](https://github.com/thecodeworm) in [#195](https://github.com/draarivpatel-ui/sentinel-lint/pull/195).
+
+## [0.12.2] - 2026-12-25
+
+### Fixed
+
+- `container/curl-pipe-shell`, `agent/shell-override-instruction` and `agent/t3-code-auto-run-remote-script` missed a download that reaches a shell by a here-string, by a variable that is given to `eval`, `sh -c` or a pipe, by `source /dev/stdin`, or inside double quotes in front of a pipe. Reported by [@thecodeworm](https://github.com/thecodeworm).
+- `repo/hardcoded-token` missed encrypted PKCS#8 private keys and the PGP private key blocks that GnuPG writes. Reported by [@thecodeworm](https://github.com/thecodeworm).
+- `repo/committed-dotenv` and the pip rules missed entries in a file whose lines end with a lone carriage return. Reported by [@thecodeworm](https://github.com/thecodeworm).
+- `repo/committed-dotenv` no longer reports a dotenv value that is only asterisks or only the letter `x`, such as `*****` or `xxxxxxxx`, or a `sk-` or `sb_publishable_` key prefix followed by `...`, such as `sk-...`. Contributed by [@thecodeworm](https://github.com/thecodeworm) in [#171](https://github.com/draarivpatel-ui/sentinel-lint/pull/171).
+- `repo/hardcoded-token` no longer reports a PEM private key header that no key can follow, such as one quoted in documentation or in a regular expression, when no key-like text comes after it and the file has no END marker and no text as long as a key. A key after the header is still reported, also when it is joined from strings or written as an array of lines. Contributed by [@thecodeworm](https://github.com/thecodeworm) in [#172](https://github.com/draarivpatel-ui/sentinel-lint/pull/172).
+
+## [0.12.1] - 2026-12-25
+
+### Fixed
+
+- `repo/dangerous-html-sink` missed a value that is added to `innerHTML` or `outerHTML` with `+=`, and the forms `??=`, `||=` and `&&=`. Reported by [@thecodeworm](https://github.com/thecodeworm).
+- `repo/dangerous-html-sink` no longer reports a comparison such as `el.innerHTML == ""` as an assignment. Contributed by [@thecodeworm](https://github.com/thecodeworm) in [#167](https://github.com/draarivpatel-ui/sentinel-lint/pull/167).
+- `container/curl-pipe-shell` no longer reports a download that is not piped into a shell only because another command on the same line uses a quoted variable, such as `echo "$HOME"`, or because `echo`, `mkdir` or a similar command appears twice. Contributed by [@thecodeworm](https://github.com/thecodeworm) in [#160](https://github.com/draarivpatel-ui/sentinel-lint/pull/160).
+
+## [0.12.0] - 2026-12-25
+
+### Added
+
+- Added `container/compose-user-root`, which reports a Compose service that sets `user` to `root` or uid `0`. Contributed by [@s0um1kx](https://github.com/s0um1kx) in [#153](https://github.com/draarivpatel-ui/sentinel-lint/pull/153).
+
+### Fixed
+
+- The Compose rules (`container/compose-pid-ipc-host`, `container/compose-apparmor-unconfined`, `container/compose-cap-add-dangerous` and `container/compose-user-root`) read services merged in with `<<` directly below `services:`, also from a list and through a merged mapping's own `<<`. A service written below `services:` still replaces a merged one, and the first mapping in a list wins. Contributed by [@Siddardha-CH](https://github.com/Siddardha-CH) in [#157](https://github.com/draarivpatel-ui/sentinel-lint/pull/157).
+- The Compose rules no longer take very long, or fail with `rule-error`, on a file where many `services` keys use the same mapping, many mappings merge the same long list, or many services use a mapping with a repeated key. Contributed by [@thecodeworm](https://github.com/thecodeworm) in [#158](https://github.com/draarivpatel-ui/sentinel-lint/pull/158).
+- `terraform/public-bucket-acl` missed a public setting when the labels of a resource had no quotes, when a comment stood in front of its brace, and in the whole rest of a file behind a string such as `"${file("${path.module}/*.sh")}"`. Terraform files are read token by token now, also over several lines. Reported by [@thecodeworm](https://github.com/thecodeworm).
 
 ## [0.11.0] - 2026-12-25
 
@@ -257,7 +308,10 @@ A security release. Update if you use sentinel-lint to block pull requests.
 - Repositories using external fetch or browser MCP servers beside privileged filesystem, shell or git servers may see new findings. Prefer read-only or sandboxed server configuration.
 - Safer double-quoted env references remain accepted, but unsafe unquoted, command-position, eval, source and shell `-c` uses can now fail scans at error severity.
 
-[Unreleased]: https://github.com/draarivpatel-ui/sentinel-lint/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/draarivpatel-ui/sentinel-lint/compare/v0.12.2...HEAD
+[0.12.2]: https://github.com/draarivpatel-ui/sentinel-lint/compare/v0.12.1...v0.12.2
+[0.12.1]: https://github.com/draarivpatel-ui/sentinel-lint/compare/v0.12.0...v0.12.1
+[0.12.0]: https://github.com/draarivpatel-ui/sentinel-lint/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/draarivpatel-ui/sentinel-lint/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/draarivpatel-ui/sentinel-lint/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/draarivpatel-ui/sentinel-lint/compare/v0.8.1...v0.9.0
