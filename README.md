@@ -115,6 +115,7 @@ or drive the read only MCP server in a repository you do not trust; see
 | [`actions/unpinned-container-image`](docs/rules.md#actionsunpinned-container-image) | warning | Job or service container image without a SHA-256 digest |
 | [`actions/write-all-permissions`](docs/rules.md#actionswrite-all-permissions) | error | Workflow grants `write-all` token permissions |
 | [`actions/pull-request-target-checkout`](docs/rules.md#actionspull-request-target-checkout) | critical | `pull_request_target` checks out fork code |
+| [`actions/workflow-run-artifact-execution`](docs/rules.md#actionsworkflow-run-artifact-execution) | critical | `workflow_run` job runs a file from an artifact of an outside build |
 | [`actions/missing-permissions`](docs/rules.md#actionsmissing-permissions) | warning | Job not covered by explicit token permissions |
 | [`actions/env-file-injection`](docs/rules.md#actionsenv-file-injection) | critical | Untrusted context written to `GITHUB_ENV` or `GITHUB_PATH` |
 | [`actions/self-hosted-runner-on-pr`](docs/rules.md#actionsself-hosted-runner-on-pr) | warning | `pull_request` or `pull_request_target` job runs on `self-hosted` |
