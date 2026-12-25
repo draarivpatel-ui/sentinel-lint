@@ -54,6 +54,14 @@ const RUNS = {
   'npm with a prefix': 'npm --prefix dist run build',
   'npm install with a prefix': 'npm install --prefix=dist',
   'pnpm in a folder': 'pnpm -C dist install',
+  'a hook that node loads before it checks a file': 'node --check --require ./dist/hook.js scripts/deploy.js',
+  'a checked file that runs afterwards': 'bash -n dist/a.sh && bash dist/a.sh',
+  'a file with an option that only looks like a check': 'bash dist/a.sh -n',
+  'perl with a check, because BEGIN blocks run': 'perl -c dist/a.pl',
+  'php with a file option': 'php -f dist/a.php',
+  'command in front of a file': 'command ./dist/tool',
+  'a global npm install of a package file': 'npm install -g ./dist/package.tgz',
+  'a global pnpm add of a package file': 'pnpm add --global ./dist/package.tgz',
   'npm install of a package file': 'npm install ./dist/package.tgz',
   'yarn without a command': 'cd dist\nyarn',
   'make in a folder': 'make -C dist all',
@@ -108,6 +116,12 @@ const READS = {
   'a tarball that is printed': 'tar -xzOf dist/site.tgz pr.txt\nnpm ci',
   'an archive that is listed or tested': 'unzip -l dist/a.zip\nunzip -tq dist/a.zip\nunzip -v dist/a.zip\nunzip -Z1 dist/a.zip\nnpm ci',
   'an archive that is printed': 'unzip -p dist/a.zip pr.txt\nunzip -qp dist/a.zip pr.txt\nnpm ci',
+  'a syntax check in a shell': 'bash -n dist/a.sh\nsh -n dist/a.sh\nbash -eno pipefail dist/a.sh\nbash -n < dist/a.sh\ncat dist/a.sh | bash -n',
+  'a syntax check in node': 'node --check dist/a.js\nnode -c dist/a.js\nnode --check -- dist/a.js',
+  'a syntax check in php': 'php -l dist/a.php\nphp -l -f dist/a.php',
+  'a syntax check in ruby': 'ruby -c dist/a.rb\nruby -wc dist/a.rb',
+  'a lookup with command': 'command -v ./dist/tool\nif command -pV ./dist/tool; then ls; fi',
+  'global npm packages from the registry': 'cd dist\nnpm install -g typescript',
   'a preloaded file from the repository': 'node --require=./scripts/hook.js scripts/deploy.js dist/data.json',
   'npm behind a tarball with an attached folder': 'tar -xzf dist/site.tgz -Cout\nnpm ci',
   'npm behind a tarball with the folder in a group': 'tar -xzC out -f dist/site.tgz\nnpm ci',
@@ -142,6 +156,11 @@ test(`${RULE} follows a download into the workspace root`, async (t) => {
   const outside = download('${{ runner.temp }}/pr');
   assert.deepEqual(await findings(t, [outside, run('npm ci\nbash scripts/deploy.sh')]), []);
   assert.equal((await findings(t, [outside, run('bash "$RUNNER_TEMP/pr/a.sh"\nbash ${{ runner.temp }}/pr/b.sh')])).length, 2);
+});
+
+test(`${RULE} accepts global packages from the registry over an artifact in the workspace`, async (t) => {
+  assert.deepEqual(await findings(t, [download(null), run('npm install -g pnpm typescript@5 @scope/tool\npnpm add -g vite')]), []);
+  assert.equal((await findings(t, [download(null), run('npm install -g ./tool')])).length, 1);
 });
 
 test(`${RULE} follows working directories and outputs`, async (t) => {
@@ -185,6 +204,8 @@ const GUARDS = [
   "github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'",
   'github.event.workflow_run.head_repository.full_name == github.repository',
   'github.repository == github.event.workflow_run.head_repository.full_name',
+  'github.event.workflow_run.head_repository.id == github.repository_id',
+  'github.repository_id == github.event.workflow_run.head_repository.id',
   "github.event.workflow_run.event == 'push' && (success() || failure())",
   "github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'schedule'",
 ];
@@ -197,6 +218,8 @@ const NO_GUARDS = [
   "${{ github.event.workflow_run.event == 'push' }} && true",
   "\"!(github.event.workflow_run.event == 'push')\"",
   "github.event_name == 'push'",
+  'github.event.workflow_run.head_repository.id != github.repository_id',
+  'github.event.workflow_run.head_repository.id == github.repository_owner_id',
   // A fork can have a parent that opens the pull request, and the parent is no fork.
   '"!github.event.workflow_run.head_repository.fork"',
   'github.event.workflow_run.head_repository.fork == false',
