@@ -134,6 +134,7 @@ const LARGE_INPUTS = {
   'many downloads and many commands in one job': [W, `${AFTER}  a:\n    steps:\n      - run: |\n${numbered((i) => `          gh run download ${RUN_ID} -D d${i}\n`, HALF / 70)}${numbered((i) => `          bash e${i}/a.sh\n`, HALF / 28)}`, true],
   'many artifacts in many steps': [W, `${AFTER}  a:\n    steps:\n${numbered((i) => `      - {uses: actions/download-artifact@v4, with: {run-id: "${RUN_ID}", path: d${i}}}\n      - run: bash d${i}/a\n`, HALF / 60)}`],
   'one long script in many steps after an artifact': [W, `x: &x "${lines('bash d/a;')}"\n${afterArtifact('ls')}${lines('      - {run: *x}\n')}`, true],
+  'one script of 50 KB in 100 steps after an artifact': [W, `x: &x "${lines('bash e/a;', 50_000)}"\n${afterArtifact('ls')}${'      - {run: *x}\n'.repeat(100)}`, true],
   'folders that get deeper': [W, afterArtifact(lines('cd d;', 2 * HALF)), true],
   'a variable that doubles': [W, afterArtifact(`X=d;${lines('X=$X$X;', 2000)}bash $X`)],
   'one long chain of prefixes': [W, afterArtifact(`${lines('sudo env ')}d/a`), true],
@@ -142,6 +143,8 @@ const LARGE_INPUTS = {
   'many jobs that need each other': [W, `${AFTER}${numbered((i) => `  j${i + 1}: {needs: [j${i}, j${i + 2}], steps: [{run: a}]}\n`, HALF / 50)}`],
   'one list of needs for many jobs': [W, `x: &x [${lines('a, ')}]\n${AFTER}${numbered((i) => `  j${i}: {needs: *x, steps: [{run: a}]}\n`, HALF / 45)}`],
   'one long condition for many steps': [W, `x: &x "${lines('(a||')}"\n${AFTER}  a:\n    steps:\n${lines('      - {run: a, if: *x}\n')}`],
+  'one condition below the limit for many steps': [W, `x: &x "${'('.repeat(4999)}a${')'.repeat(4999)}"\ns: &s {run: a, if: *x}\n${AFTER}  a:\n    steps: [${'*s, '.repeat(10_000)}]\n`],
+  'one condition below the limit for many jobs': [W, `x: &x "success() || ${'('.repeat(4990)}a${')'.repeat(4990)}"\n${AFTER}  g: {if: "github.event.workflow_run.event == 'push'", steps: [{run: a}]}\n${numbered((i) => `  j${i}: {needs: g, if: *x, steps: [{run: a}]}\n`, 5000)}`],
   'one env for many steps after an artifact': [W, `x: &x {${numbered((i) => `A${i}: 1, `, 1000)}}\n${AFTER}  a:\n    steps:\n${lines('      - {run: "bash $A1", env: *x}\n', 2000)}`],
   'regular expressions that never close': ['a.js', lines(' /[', 2 * HALF)],
 };
