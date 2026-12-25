@@ -1154,6 +1154,15 @@ test('repo/python-tarfile-extractall flags calls without a safe filter', async (
     'none.py': ['import tarfile', '', 'tf.extractall(dest, filter = None)'],
     'default_trusted.py': ['import tarfile', 'tarfile.TarFile.extraction_filter = tarfile.fully_trusted_filter', 'tf.extractall(dest)'],
     'default_ignored.py': ['import tarfile', 'tf.extraction_filter = tarfile.data_filter', 'tf.extractall(dest, filter="fully_trusted")'],
+    'default_other.py': ['import tarfile', 'other.extraction_filter = tarfile.data_filter', 'tf.extractall(dest)'],
+    'default_reopened.py': ['import tarfile', 'tf.extraction_filter = tarfile.data_filter', 'tf = tarfile.open(path)', 'tf.extractall(dest)'],
+    'default_lines.py': ['import tarfile', 'tarfile.TarFile.extraction_filter = (', '    tarfile.fully_trusted_filter)', 'tf.extractall(dest)'],
+    'default_continued.py': ['import tarfile', 'tarfile.TarFile.extraction_filter = \\', '    tarfile.fully_trusted_filter', 'tf.extractall(dest)'],
+    'default_none.py': ['import tarfile', 'tarfile.TarFile.extraction_filter = None', 'tf.extractall(dest)'],
+    'none_comment.py': ['import tarfile', 'tf.extractall(', '    dest,', '    filter=None  # for now', ')'],
+    'trusted_comment.py': ['import tarfile', 'tf.extractall(dest, filter="fully_trusted"  # for now', ')'],
+    'opened_names.py': ['import zipfile', 'from tarfile import TarFile as Tar', 'archive = Tar.gzopen(path)', 'archive.extractall(dest)'],
+    'opened_star.py': ['import zipfile', 'from tarfile import *', 'with TarFile(path) as archive:', '    archive.extractall(dest)'],
     'default_read.py': ['import tarfile', 'if tf.extraction_filter == None: pass', 'tf.extractall(dest)'],
     'inner.py': ['import tarfile', '', 'tf.extractall(pick(names, filter="data"))'],
     'comment.py': ['import tarfile', '', 'tf.extractall(  # filter="data"', '    dest)'],
@@ -1210,6 +1219,11 @@ test('repo/python-tarfile-extractall accepts safe filters, other archives and un
     ].join('\n'),
     'default.py': 'import tarfile\ntarfile.TarFile.extraction_filter = staticmethod(tarfile.data_filter)\ntf.extractall(dest)\n',
     'default_object.py': 'import tarfile\ntf.extraction_filter = tarfile.data_filter\ntf.extractall(dest, filter=None)\n',
+    'default_attribute.py': 'import tarfile\nself.tar.extraction_filter = (\n    tarfile.data_filter)\nself.tar.extractall(dest)\n',
+    'default_alias.py': 'from tarfile import TarFile as Tar, data_filter\ntf.extractall(dest)\nTar.extraction_filter = data_filter\n',
+    'unknown.py': 'import tarfile, zipfile\n\ndef unpack(archive, dest):\n    archive.extractall(dest)\n',
+    'unknown_from.py': 'import tarfile\nfrom rarfile import RarFile\nself.archives[0].extractall(dest)\n',
+    'class_body.py': 'import tarfile, zipfile\nclass A:\n    archive = zipfile.ZipFile(p)\n    def run(self):\n        self.archive.extractall(dest)\n',
   });
   assert.deepEqual(byRule(result, TARFILE_RULE), []);
 });
@@ -1222,6 +1236,7 @@ test('repo/python-tarfile-extractall caps findings and stays fast on broken file
     'names.py': `import tarfile\n${'a = b('.repeat(100_000)}\n${'a.extractall()\n'.repeat(1000)}`,
     'arguments.py': `import tarfile\ntf.extractall(${'a, '.repeat(300_000)})\n`,
     'later.py': `import tarfile\n${'a.extractall()\n'.repeat(60_000)}${'a = b()\n'.repeat(60_000)}`,
+    'defaults.py': `import tarfile\n${'a.extraction_filter = ('.repeat(60_000)}`,
     'imports.py': 'from tarfile import ('.repeat(20_000),
   });
   const found = byRule(result, TARFILE_RULE);
