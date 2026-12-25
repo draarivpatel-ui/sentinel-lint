@@ -60,8 +60,12 @@ const INTERPRETERS = [
 ];
 // Letters in front of an option that takes a value, such as the f in "-xzf name".
 const TAR_LETTERS = '[^-bCfFgHIKLNTVX]*';
+const TAR_VALUES = /[bCfFgHIKLNTVX]/g;
 const TAR_UNPACKS = new RegExp(`^(?:-${TAR_LETTERS}x|--extract$|--get$)`);
 const TAR_PRINTS = new RegExp(`^(?:-${TAR_LETTERS}O|--to-stdout$)`);
+// The output folder, attached ("-Cout") or in the next word ("-xzC out").
+const TAR_FOLDER = new RegExp(`^(?:-${TAR_LETTERS}C|--directory(?:=|$))(.*)$`, 's');
+const UNZIP_FOLDER = /^-[^-dPx]*d(.*)$/s;
 // Lists, tests or prints an archive and writes no files.
 const UNZIP_READS = /^-[^-dPx]*[cltpvzZ]/;
 
@@ -720,7 +724,10 @@ class JobReader {
         }
         return;
       }
-      if (options.files.has(text)) {
+      const equals = text.startsWith('--') ? text.indexOf('=') : -1;
+      if (equals > 0 && options.files.has(text.slice(0, equals))) {
+        this.report(this.downloadOf(toPlace(text.slice(equals + 1), this.folder)), this.label(args[index]));
+      } else if (options.files.has(text)) {
         if (args[index + 1] !== undefined) this.runsFile(args[index + 1]);
         index += 1;
       } else if (options.values.has(text)) index += 1;
@@ -783,7 +790,7 @@ class JobReader {
     for (let index = 2; index < args.length; index += 1) {
       const text = this.wordText(args[index]);
       if (text === '-D' || text === '--dir') folder = args[index + 1] === undefined ? null : this.place(args[(index += 1)]);
-      else if (text.startsWith('--dir=')) folder = toPlace(text.slice(6), this.folder);
+      else if (/^(?:--dir=|-D)/.test(text)) folder = toPlace(text.replace(/^(?:--dir=|-D=?)/, ''), this.folder);
       else if (['-n', '--name', '-p', '--pattern', '-R', '--repo'].includes(text)) index += 1;
       else if (!text.startsWith('-')) untrusted ||= this.namesTriggeringRun(args[index]);
     }
@@ -793,20 +800,27 @@ class JobReader {
   /** An archive from a marked folder marks the folder it is unpacked to. */
   readUnpacking(program, args) {
     const texts = args.map((word) => this.wordText(word));
+    // Where the output folder stands after a first word without a dash, as in "tar xfC name out".
+    let folderIndex = -1;
     if (program === 'unzip') {
       if (texts.some((text) => UNZIP_READS.test(text))) return;
     } else {
       // The first word can do without a dash: "tar xzf name".
-      if (texts.length > 0 && !texts[0].startsWith('-')) texts[0] = `-${texts[0]}`;
+      if (texts.length > 0 && !texts[0].startsWith('-')) {
+        folderIndex = (texts[0].match(TAR_VALUES) ?? []).lastIndexOf('C') + 1 || -1;
+        texts[0] = `-${texts[0]}`;
+      }
       if (!texts.some((text) => TAR_UNPACKS.test(text)) || texts.some((text) => TAR_PRINTS.test(text))) return;
     }
-    const target = program === 'unzip' ? ['-d'] : ['-C', '--directory'];
-    let folder = this.folder;
+    const pattern = program === 'unzip' ? UNZIP_FOLDER : TAR_FOLDER;
+    let folder = folderIndex < args.length ? this.folder : null;
     let download;
-    for (let index = 0; index < args.length; index += 1) {
-      const text = this.wordText(args[index]);
-      if (target.includes(text)) folder = args[index + 1] === undefined ? null : this.place(args[(index += 1)]);
-      else if (text.startsWith('--directory=')) folder = toPlace(text.slice(12), this.folder);
+    for (let index = folderIndex === -1 ? 0 : 1; index < args.length; index += 1) {
+      const text = texts[index];
+      const option = pattern.exec(text);
+      if (index === folderIndex) folder = this.place(args[index]);
+      else if (option !== null && option[1] !== '') folder = toPlace(option[1], this.folder);
+      else if (option !== null) folder = args[index + 1] === undefined ? null : this.place(args[(index += 1)]);
       else download ??= this.downloadOf(toPlace(text.replace(/^--file=/, ''), this.folder));
     }
     if (download === undefined || folder === null || this.downloadOf(folder) !== undefined) return;
