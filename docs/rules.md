@@ -275,7 +275,8 @@ steps:
 Downloads that count are `actions/download-artifact` with a `run-id`, and
 `gh run download` with an id, that come from `github.event.workflow_run`.
 Without them an artifact belongs to the same run and is not reported. What
-`unzip` or `tar` unpacks from the artifact counts as well.
+`unzip` or `tar` unpacks from the artifact counts as well. Creating, listing or
+printing an archive does not.
 
 These ways of running a file or a project from the artifact are covered:
 
@@ -283,6 +284,8 @@ These ways of running a file or a project from the artifact are covered:
 - `sh`, `bash`, `dash`, `zsh` and `ksh`, also with `-c`, a pipe, `<` or `<( )`,
   and `eval "$(cat file)"`
 - `node`, `python`, `ruby`, `perl`, `php`, `tsx` and `ts-node` with a file
+- `python -m` with any module when the current folder is from the artifact,
+  because Python looks there first, unless `-I` or `-P` is given
 - `npm`, `pnpm` and `yarn` commands that run scripts, and `make`, in the folder
   or with an option such as `--prefix` or `-C` that names it
 - `npm install`, `pnpm add` and the like with a package file from the artifact
@@ -298,8 +301,8 @@ A job or step is accepted when its `if` only holds for trusted builds:
 `github.event.workflow_run.event` equal to `push`, `schedule`, `release` or
 another event that a fork cannot cause, or `head_repository.full_name` equal to
 `github.repository`. The same goes for a job that `needs` such a job, because
-GitHub skips both, unless its own `if` uses `always()`, `failure()` or
-`cancelled()`. A check of `conclusion` or `head_branch` and a `branches` filter
+GitHub skips both, unless its own `if` uses a status function such as
+`always()` or `!success()` and can hold without `success()`. A check of `conclusion` or `head_branch` and a `branches` filter
 are no guard, because a fork can name its branch `main` too. `fork == false` is
 none either: a fork can have a parent, which is no fork itself.
 
