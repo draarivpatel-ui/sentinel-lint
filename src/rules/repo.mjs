@@ -1230,21 +1230,18 @@ const pythonShelveOpen = defineRule({
   },
 });
 
-// Imports, function definitions, calls and every other bracket, read from
-// masked text. `.extractall(` can also follow a bracket, as in
+// Imports, function definitions, calls, default filters and every other
+// bracket, read from masked text. `.extractall(` can also follow a bracket, as in
 // `tarfile.open(path).extractall(...)`.
 const EXTRACTALL_PART_RE =
-  /(?<![\w.])(?:from\s+(?<module>[\w.]+)\s+import\s+(?:\((?<bracket>[^()]*)\)|(?<names>(?:[^\n;\\]|\\(?:\r?\n|.))*))|import\s+(?<modules>(?:[^\n;\\]|\\(?:\r?\n|.))*)|def\s+\w+|(?<callee>[A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*){0,9})\s*\()|(?<chained>\.\s*extractall\s*\()|[()]/g;
+  /(?<![\w.])(?:from\s+(?<module>[\w.]+)\s+import\s+(?:\((?<bracket>[^()]*)\)|(?<names>(?:[^\n;\\]|\\(?:\r?\n|.))*))|import\s+(?<modules>(?:[^\n;\\]|\\(?:\r?\n|.))*)|def\s+\w+|(?<callee>[A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*){0,9})\s*\(|(?<target>[A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*){0,9}?)\s*\.\s*extraction_filter\s*=(?!=))|(?<chained>\.\s*extractall\s*\()|[()]/g;
 const EXTRACTALL_NAME_RE = /extractall\s*\($/;
 const AS_NAME_RE = /\s+as\s+([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)/y;
-// Archive classes whose extractall takes no filter.
-const OTHER_ARCHIVES = new Map([
-  ['zipfile', new Set(['ZipFile', 'PyZipFile'])],
-  ['py7zr', new Set(['SevenZipFile'])],
-  ['rarfile', new Set(['RarFile'])],
-]);
-// `tarfile.TarFile.extraction_filter = tarfile.data_filter` sets the filter for calls without one.
-const DEFAULT_FILTER_RE = /\.\s*extraction_filter\s*=(?!=)(?![^\n]*\bfully_trusted)/;
+// Libraries with archives whose extractall takes no filter.
+const OTHER_ARCHIVES = new Set(['zipfile', 'py7zr', 'rarfile']);
+// Methods of tarfile.TarFile that open an archive.
+const TAR_METHOD_RE = /^\.(?:open|(?:tar|gz|bz2|xz|zst)open)$/;
+const MAX_DEFAULT_FILTER = 500;
 const FILTER_ARGUMENT_RE = /^\s*filter\s*=\s*/;
 const TRUSTING_FILTER_RE = /^(?:[A-Za-z_]\w*\s*\.\s*)?fully_trusted_filter\b/;
 
@@ -1256,62 +1253,109 @@ function extractsWithoutFilter(args, start, text, hasDefault) {
     const keyword = FILTER_ARGUMENT_RE.exec(part);
     if (keyword === null) continue;
     const from = start + offset + keyword[0].length;
-    // Strings are blank in the masked text, so the value comes from the original.
-    const value = text.slice(from, start + offset + part.length).trim();
+    // Comments and strings are blank in the masked text, so only a string is read from the original.
+    const value = part.slice(keyword[0].length).trim();
     if (value === 'None') break;
-    return TRUSTING_FILTER_RE.test(value) || /^(['"])fully_trusted\1/.test(value);
+    return TRUSTING_FILTER_RE.test(value) || /^\s*(['"])fully_trusted\1/.test(text.slice(from, start + offset + part.length));
   }
   return !hasDefault;
 }
 
+/** True when the value of an extraction_filter that starts here is a filter that checks names. It can go over several lines in brackets. */
+function isSafeDefault(masked, start) {
+  const rest = masked.slice(start, start + MAX_DEFAULT_FILTER);
+  let depth = 0;
+  let end = 0;
+  for (; end < rest.length; end += 1) {
+    const char = rest[end];
+    if (char === '(') depth += 1;
+    else if (char === ')') depth -= 1;
+    else if (char === '\\') end += rest[end + 1] === '\r' ? 2 : 1;
+    else if (depth <= 0 && (char === '\n' || char === ';')) break;
+  }
+  const value = rest.slice(0, end);
+  return !/\bfully_trusted/.test(value) && !/^[\s(\\]*None\b/.test(value);
+}
+
 /**
  * Where extractall is called without a safe filter in a file that imports
- * tarfile. Only calls on an archive that was opened with another library are
- * left out, because their extractall has no filter.
+ * tarfile. Calls on an archive that was opened with another library are left
+ * out, because their extractall has no filter. In a file that imports such a
+ * library, only archives that tarfile opened count.
  */
 function unfilteredExtractions(masked, text, onLimit) {
   if (!masked.includes('extractall')) return [];
-  const hasDefault = DEFAULT_FILTER_RE.test(masked);
   let importsTarfile = false;
-  const others = new Set();
+  let importsOther = false;
+  const tarOpeners = new Set();
+  const tarClasses = new Set();
+  // Names with a safe default: all of them for the class, and for an object until it is opened again.
+  const defaults = new Set();
+  const objectDefaults = new Set();
   // What each name was last assigned from. It is read at the call, so a later assignment does not count.
   const openedWith = new Map();
+  const setOpener = (name, path) => {
+    openedWith.set(name, path);
+    objectDefaults.delete(name);
+  };
+  const opensTar = (path) => {
+    if (path === undefined) return false;
+    if (tarOpeners.has(path) || tarClasses.has(path)) return true;
+    const dot = path.lastIndexOf('.');
+    return dot > 0 && tarClasses.has(path.slice(0, dot)) && TAR_METHOD_RE.test(path.slice(dot));
+  };
   const calls = [];
   const open = [];
   let closed = null;
   let closedEnd = 0;
 
   for (const match of masked.matchAll(EXTRACTALL_PART_RE)) {
-    const { module, bracket, names, modules, callee, chained } = match.groups;
+    const { module, bracket, names, modules, callee, target, chained } = match.groups;
     if (module !== undefined || modules !== undefined) {
       if (module === 'tarfile') importsTarfile = true;
-      const classes = OTHER_ARCHIVES.get(module);
+      if (OTHER_ARCHIVES.has(module)) importsOther = true;
       for (const entry of (bracket ?? names ?? modules).replace(/\\\r?\n/g, ' ').split(',')) {
         const imported = PYTHON_IMPORT_NAME_RE.exec(entry.trim());
         if (!imported) continue;
         const [, original, alias] = imported;
         if (module === undefined) {
-          if (original === 'tarfile') importsTarfile = true;
-          for (const name of OTHER_ARCHIVES.get(original) ?? []) others.add(`${alias ?? original}.${name}`);
-        } else if (original === '*') {
-          for (const name of classes ?? []) others.add(name);
-        } else if (classes?.has(original)) {
-          others.add(alias ?? original);
+          if (original === 'tarfile') {
+            importsTarfile = true;
+            tarOpeners.add(`${alias ?? original}.open`);
+            tarClasses.add(`${alias ?? original}.TarFile`);
+          }
+          if (OTHER_ARCHIVES.has(original)) importsOther = true;
+        } else if (module === 'tarfile') {
+          if (original === 'open' || original === '*') tarOpeners.add(alias ?? 'open');
+          if (original === 'TarFile' || original === '*') tarClasses.add(alias ?? 'TarFile');
         }
       }
+      continue;
+    }
+    if (target !== undefined) {
+      const name = target.replace(/\s+/g, '');
+      if (isSafeDefault(masked, match.index + match[0].length)) {
+        defaults.add(name);
+        objectDefaults.add(name);
+      } else {
+        objectDefaults.delete(name);
+      }
+      closed = null;
       continue;
     }
     if (callee !== undefined || chained !== undefined) {
       const path = callee?.replace(/\s+/g, '');
       if (path === undefined || path.endsWith('.extractall')) {
+        const archive = path?.slice(0, -'.extractall'.length);
         const follows = chained !== undefined && closed !== null && masked.slice(closedEnd, match.index).trim() === '';
         calls.push({
           index: match.index + EXTRACTALL_NAME_RE.exec(match[0]).index,
           openParen: match.index + match[0].length - 1,
-          openedBy: follows ? closed.path : openedWith.get(path?.slice(0, -'.extractall'.length)),
+          openedBy: follows ? closed.path : openedWith.get(archive),
+          hasDefault: objectDefaults.has(archive),
         });
       } else {
-        for (const name of assignedNames(masked, match.index)) openedWith.set(name, path);
+        for (const name of assignedNames(masked, match.index)) setOpener(name, path);
       }
       open.push({ path });
       closed = null;
@@ -1322,15 +1366,16 @@ function unfilteredExtractions(masked, text, onLimit) {
       closedEnd = match.index + 1;
       AS_NAME_RE.lastIndex = closedEnd;
       const named = closed?.path === undefined ? null : AS_NAME_RE.exec(masked);
-      if (named !== null) openedWith.set(named[1], closed.path);
+      if (named !== null) setOpener(named[1], closed.path);
     }
   }
   if (!importsTarfile) return [];
 
+  const classDefault = [...tarClasses].some((name) => defaults.has(name));
   const found = [];
   let scanned = 0;
-  for (const { index, openParen, openedBy } of calls) {
-    if (others.has(openedBy)) continue;
+  for (const { index, openParen, openedBy, hasDefault } of calls) {
+    if (importsOther && !opensTar(openedBy)) continue;
     if (scanned > MAX_ARGUMENT_CHARACTERS) {
       onLimit();
       break;
@@ -1338,7 +1383,7 @@ function unfilteredExtractions(masked, text, onLimit) {
     const args = readCallArgument(masked, openParen, (length) => {
       scanned += length;
     });
-    if (extractsWithoutFilter(args, openParen + 1, text, hasDefault)) found.push(index);
+    if (extractsWithoutFilter(args, openParen + 1, text, classDefault || hasDefault)) found.push(index);
   }
   return found;
 }
