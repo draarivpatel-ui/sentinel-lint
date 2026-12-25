@@ -44,6 +44,9 @@ const RUNS = {
   'node': 'node dist/a.js',
   'node with a preloaded file': 'node --require ./dist/hook.js index.js',
   'python': 'python3 dist/a.py --flag',
+  'a python module in the folder': 'cd dist && python -m pytest tests',
+  'a python module behind options': 'cd dist/src\npython3.12 -W ignore -um build',
+  'a python module without a space': 'cd dist && python3 -mpytest tests',
   'ruby': 'ruby dist/a.rb',
   'npm ci after cd': 'cd dist && npm ci',
   'npm with a prefix': 'npm --prefix dist run build',
@@ -67,6 +70,13 @@ const RUNS = {
   'a subshell': '(cd dist; ./a.sh)',
   'a function': 'deploy() {\n  bash dist/a.sh\n}\ndeploy',
   'an archive in the folder': 'unzip dist/site.zip -d site\nbash site/a.sh',
+  'a tarball unpacked without a dash': 'tar xzf dist/site.tgz\nnpm ci',
+  'a tarball unpacked with long options': 'tar --extract --file=dist/site.tgz --directory=out\n./out/run',
+  'a tarball with the letters apart': 'tar -v -x -f dist/site.tgz\nnpm ci',
+  'a plain unzip': 'unzip dist/site.zip\nnpm ci',
+  'unzip with options': 'unzip -qo dist/site.zip -d site\nbash site/a.sh',
+  'node with an env file': 'node --env-file .env dist/deploy.js',
+  'node with an optional env file': 'node --env-file-if-exists .env dist/deploy.js',
   'a tarball in the folder': 'mkdir out\ntar -xzf dist/site.tgz -C out\n./out/run',
 };
 
@@ -83,9 +93,20 @@ const READS = {
   'a file as data for a script': 'node scripts/comment.js dist/report.json',
   'a file as input for inline code': 'cat dist/report.json | python3 -c "import json, sys; print(json.load(sys.stdin))"',
   'unpacking': 'unzip dist/site.zip -d site\nls site',
+  'a tarball that is created': 'tar -czf bundle.tgz dist\nnpm ci',
+  'a tarball created without a dash': 'tar czf max.tgz dist\nnpm ci',
+  'a created tarball with an x in its name': 'tar -cfx.tgz dist\nnpm ci',
+  'a tarball that is listed': 'tar -tzf dist/site.tgz\ntar --list -f dist/site.tgz\nnpm ci',
+  'a tarball that is printed': 'tar -xzOf dist/site.tgz pr.txt\nnpm ci',
+  'an archive that is listed or tested': 'unzip -l dist/a.zip\nunzip -tq dist/a.zip\nunzip -v dist/a.zip\nunzip -Z1 dist/a.zip\nnpm ci',
+  'an archive that is printed': 'unzip -p dist/a.zip pr.txt\nunzip -qp dist/a.zip pr.txt\nnpm ci',
+  'a script from the repository with an env file from the artifact': 'node --env-file dist/.env scripts/deploy.js',
   'a script from the repository': 'bash scripts/deploy.sh',
   'a folder with a similar name': 'bash dist-tools/deploy.sh',
   'a file above the folder': 'cd dist\nbash ../scripts/deploy.sh',
+  'a python module in the repository': 'python -m pytest dist',
+  'a python module above the folder': 'cd dist\ncd ..\npython -m pytest',
+  'a python module that ignores the folder': 'cd dist\npython -I -m json.tool a.json\npython3 -Pm json.tool a.json',
   'npm in the repository': 'npm ci\nnpm run deploy -- dist',
   'a cd inside a subshell': '(cd dist; ls)\nnpm ci',
   'npm behind popd': 'pushd dist\nls\npopd\nnpm ci',
@@ -196,7 +217,14 @@ test(`${RULE} accepts jobs that need a job for trusted builds`, async (t) => {
 
   assert.equal(await reported("github.event.workflow_run.conclusion == 'success'", 'needs: check'), 1);
   assert.equal(await reported(push, 'needs: other'), 1);
-  for (const condition of ['always()', '"!cancelled()"', 'failure() || success()', "${{ always() && github.actor != 'a' }}"]) {
+  for (const condition of ['success()', 'success( ) && true', '(success())', '${{ success() }}', 'github.actor && (a || b) && Success()', "success() && github.actor != '!success()'"]) {
+    assert.equal(await reported(push, `needs: check\nif: ${condition}`), 0, condition);
+  }
+  for (const condition of [
+    'always()', '"!cancelled()"', 'failure() || success()', "${{ always() && github.actor != 'a' }}",
+    '"!success()"', '"! success()"', '"!(success())"', "${{ !success() }}", 'success() == false', 'false == success()', '(success()) != true',
+    "success() || github.actor == 'a'", '(a && success()) == (b && success())', "contains(success(), 'false')", '${{ success() }} && true',
+  ]) {
     assert.equal(await reported(push, `needs: check\nif: ${condition}`), 1, condition);
   }
   assert.equal(await reported(push, 'needs: next', '  next: {needs: check, if: always(), steps: [{run: ls}]}\n'), 1);
@@ -226,6 +254,28 @@ test(`${RULE} keeps jobs apart and reads aliases and Windows jobs`, async (t) =>
   assert.deepEqual(await findings(t, [download(), run('bash dist/a.sh', 'shell: pwsh')]), []);
   const flow = `on: [workflow_run]\njobs: {a: {runs-on: ubuntu-latest, steps: [{uses: Actions/Download-Artifact@v4, with: {Run-ID: "\${{ github['event'].workflow_run.id }}", path: dist}}, {run: bash dist/a.sh}]}}\n`;
   assert.equal(byRule(await scanTree(t, { [FILE]: flow }), RULE).length, 1);
+});
+
+test(`${RULE} takes its own private characters for plain text in a file`, async (t) => {
+  for (const char of ['\ue000', '\ue001', '\ue002', '\ue100', '\ue101', '\ue7ff']) {
+    // The finding behind it is still there, and the characters stand for nothing.
+    const script = `bash ${char}/a.sh\nbash ${char}dist/a.sh\nX=${char}\ncd $X\ncd ..\necho \${{ github.sha }} ${char}\nbash dist/b.sh`;
+    const [finding, ...rest] = await findings(t, [download(), run(script, `env:\n  Y: ${char}`)]);
+    assert.equal(rest.length, 0);
+    assert.match(finding.message, /dist\/b\.sh/);
+    assert.equal((await findings(t, [download(char), run(`bash ${char}/a.sh\nbash "$Y/a.sh"`, `env:\n  Y: ${char}`)])).length, 2);
+  }
+});
+
+test(`${RULE} reads a shared script in each folder and shell again`, async (t) => {
+  const shared = run('./a.sh').replace('run: |', 'run: &x |');
+  // Every use is reported at the script itself, so each one gets its own workflow here.
+  const uses = [['', 0], [', working-directory: dist', 1], [', working-directory: dist, shell: sh', 1], [', working-directory: dist, shell: pwsh', 0]];
+  for (const [more, count] of uses) {
+    assert.equal((await findings(t, [download(), shared, `- {run: *x${more}}`])).length, count, more);
+  }
+  const id = run('gh run download ${{ env.ID }} -D new\nbash new/a.sh', `env:\n  ID: 1`).replace('run: |', 'run: &x |');
+  assert.equal((await findings(t, [id, `- {run: *x, env: {ID: "${RUN_ID}"}}`])).length, 1);
 });
 
 test(`${RULE} says when a script is too long to read in full`, async (t) => {
