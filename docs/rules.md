@@ -1809,6 +1809,45 @@ take the same ones. Values that come from a variable or an expression are not
 resolved. Comments and heredoc text are skipped. Findings are capped at 100 per
 file.
 
+## terraform/imds-v1-allowed
+
+Severity: `error` | CWE: CWE-918 | Applies to: `**/*.tf`
+
+Flags `aws_instance` and `aws_launch_template` resources in Terraform `.tf`
+files that explicitly set `http_tokens = "optional"` inside a
+`metadata_options` block, leaving AWS Instance Metadata Service v1 (IMDSv1)
+enabled and exposed to SSRF credential theft.
+
+```hcl
+# finding: IMDSv1 enabled on EC2 instance
+resource "aws_instance" "example" {
+  metadata_options {
+    http_tokens = "optional"
+  }
+}
+
+# finding: IMDSv1 enabled on launch template
+resource "aws_launch_template" "example" {
+  metadata_options {
+    http_tokens = "optional"
+  }
+}
+
+# safe: IMDSv2 required
+resource "aws_instance" "example" {
+  metadata_options {
+    http_tokens = "required"
+  }
+}
+```
+
+Set `http_tokens = "required"` inside `metadata_options` so every instance
+metadata request requires an IMDSv2 session token. Comments, strings, heredocs,
+unrelated resource blocks and `http_tokens` outside `metadata_options` are
+ignored. `dynamic "metadata_options"` blocks, variable references, expressions,
+omitted `metadata_options` blocks and HCL string interpolations containing
+quotes or braces are not resolved. Findings are capped at 100 per file.
+
 ## Adding a rule
 
 See [CONTRIBUTING.md](../CONTRIBUTING.md) for the contract and
