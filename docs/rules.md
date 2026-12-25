@@ -309,6 +309,8 @@ none either: a fork can have a parent, which is no fork itself.
 Not covered: downloads in `actions/github-script` or through the API, files
 that are copied out of the folder first, code in PowerShell or cmd steps, and
 files that another program opens, such as the arguments of `docker` or `pip`.
+`python -c` and Python code on standard input are left out as well, although
+their imports also look in the current folder first.
 
 ## actions/missing-permissions
 
