@@ -34,6 +34,9 @@ const FIRST_EXPRESSION = 0xe100;
 const LAST_EXPRESSION = 0xe7ff;
 const EXPRESSION_RUN = /([\ue100-\ue7ff])\1*/g;
 
+/** Move such characters out of the way when a file really holds them. The length stays the same. */
+const plainText = (text) => text.replace(/[\ue000-\ue7ff]/g, (char) => String.fromCharCode(char.charCodeAt(0) + 0x800));
+
 const LIMIT = { code: 'shell-parser-work-limit', message: 'scripts of this workflow are too long together; later ones were not searched for files from artifacts' };
 
 const REDIRECTIONS = new Set(['<', '>', '>>', '<<', '<<-', '>|', '<>', '<<<', '&>', '&>>']);
@@ -47,13 +50,21 @@ const NONE = new Set();
 // Options that take a value, options whose value is a file that runs, and
 // options that replace the file by code or a module name.
 const INTERPRETERS = [
-  [/^(?:node|nodejs)$/, { values: new Set(['-C', '--conditions']), files: new Set(['-r', '--require', '--import', '--loader', '--experimental-loader']), code: /^(?:-e|-p|-pe|--eval|--print)$/ }],
-  [/^python(?:\d+(?:\.\d+)?)?$/, { values: new Set(['-W', '-X']), files: NONE, code: /^-[A-Za-z]*[cm]$/ }],
+  [/^(?:node|nodejs)$/, { values: new Set(['-C', '--conditions', '--env-file', '--env-file-if-exists']), files: new Set(['-r', '--require', '--import', '--loader', '--experimental-loader']), code: /^(?:-e|-p|-pe|--eval|--print)$/ }],
+  // "-m" looks for the module in the current folder first, unless -I or -P is given.
+  [/^python(?:\d+(?:\.\d+)?)?$/, { values: new Set(['-W', '-X']), files: NONE, code: /^-[A-Za-z]*c$/, module: /^-[bBdEhiIOPqsSuvVx]*m/, isolated: /^-[bBdEhiOqsSuvVx]*[IP]/ }],
   [/^ruby$/, { values: new Set(['-I']), files: new Set(['-r']), code: /^-[a-z]*e$/ }],
   [/^perl$/, { values: new Set(['-I']), files: NONE, code: /^-[A-Za-z]*[eE]$/ }],
   [/^php$/, { values: new Set(['-c', '-d']), files: new Set(['-f']), code: /^-r$/ }],
-  [/^(?:tsx|ts-node)$/, { values: new Set(['-P', '--project', '--tsconfig']), files: new Set(['-r', '--require', '--import']), code: /^(?:-e|-p|--eval|--print)$/ }],
+  [/^(?:tsx|ts-node)$/, { values: new Set(['-P', '--project', '--tsconfig', '--env-file', '--env-file-if-exists']), files: new Set(['-r', '--require', '--import']), code: /^(?:-e|-p|--eval|--print)$/ }],
 ];
+// Letters in front of an option that takes a value, such as the f in "-xzf name".
+const TAR_LETTERS = '[^-bCfFgHIKLNTVX]*';
+const TAR_UNPACKS = new RegExp(`^(?:-${TAR_LETTERS}x|--extract$|--get$)`);
+const TAR_PRINTS = new RegExp(`^(?:-${TAR_LETTERS}O|--to-stdout$)`);
+// Lists, tests or prints an archive and writes no files.
+const UNZIP_READS = /^-[^-dPx]*[cltpvzZ]/;
+
 const SHELL_OPTIONS = { values: { has: (text) => /^[-+][A-Za-z]*[oO]$/.test(text) }, files: new Set(['--rcfile', '--init-file']), code: /^-[A-Za-z]*c$/ };
 
 // Subcommands that run scripts of the project in the current folder.
@@ -78,6 +89,8 @@ const GUARD = new RegExp(
   'i'
 );
 
+const SUCCESS = /^success\s*\(\s*\)$/i;
+
 /** Split a condition at an operator that stands outside quotes and parentheses. */
 function splitCondition(text, operator) {
   const parts = [];
@@ -100,16 +113,32 @@ function splitCondition(text, operator) {
   return parts;
 }
 
-/** True when a condition can only hold for a build of trusted code. A form that is not known does not count. */
-function isGuard(condition, depth = 0) {
+/** The text without a pair of parentheses around all of it, or null when there is none. */
+function withoutParentheses(text) {
+  if (!text.startsWith('(') || !text.endsWith(')')) return null;
+  let depth = 0;
+  let quoted = false;
+  for (let index = 0; index < text.length - 1; index += 1) {
+    const char = text[index];
+    if (char === "'") quoted = !quoted;
+    if (quoted) continue;
+    if (char === '(') depth += 1;
+    else if (char === ')') depth -= 1;
+    if (depth === 0) return null;
+  }
+  return text.slice(1, -1);
+}
+
+/** True when a condition can only hold together with a part that matches. A form that is not known does not count. */
+function requires(condition, pattern, depth = 0) {
   const text = condition.trim();
   if (depth > 20) return false;
   const choices = splitCondition(text, '||');
-  if (choices.length > 1) return choices.every((part) => isGuard(part, depth + 1));
+  if (choices.length > 1) return choices.every((part) => requires(part, pattern, depth + 1));
   const parts = splitCondition(text, '&&');
-  if (parts.length > 1) return parts.some((part) => isGuard(part, depth + 1));
-  if (text.startsWith('(') && text.endsWith(')')) return isGuard(text.slice(1, -1), depth + 1);
-  return GUARD.test(text);
+  if (parts.length > 1) return parts.some((part) => requires(part, pattern, depth + 1));
+  const inner = withoutParentheses(text);
+  return inner === null ? pattern.test(text) : requires(inner, pattern, depth + 1);
 }
 
 /** Text of the conditions of a job or step. */
@@ -117,19 +146,37 @@ function conditions(node) {
   return mapEntries(node, 'if').map((entry) => scalarNode(entry.value)?.value.trim() ?? '');
 }
 
-function hasGuard(node) {
-  return conditions(node).some((text) => {
-    if (text.length > MAX_CONDITION) return false;
-    const [found] = findExpressions(text);
-    // Text around an expression makes the condition a string, which is always true.
-    if (found === undefined) return isGuard(text);
-    return found.start === 0 && found.end === text.length && isGuard(found.text);
-  });
+// Answers for conditions, because many jobs and steps can share one long text.
+const GUARD_ANSWERS = new Map();
+const SKIP_ANSWERS = new Map();
+
+function answer(answers, text, find) {
+  if (!answers.has(text)) answers.set(text, find(text));
+  return answers.get(text);
 }
 
-/** True when a job can run although a job it needs was skipped. */
+/** True when a condition as it stands in the file, with or without ${{ }}, requires a part that matches. */
+function conditionRequires(text, pattern) {
+  if (text.length > MAX_CONDITION) return false;
+  const [found] = findExpressions(text);
+  if (found === undefined) return requires(text, pattern);
+  // Text around an expression makes the condition a string, which is always true.
+  return found.start === 0 && found.end === text.length && requires(found.text, pattern);
+}
+
+function hasGuard(node) {
+  return conditions(node).some((text) => answer(GUARD_ANSWERS, text, () => conditionRequires(text, GUARD)));
+}
+
+/**
+ * True when a job can run although a job it needs was skipped. GitHub adds
+ * success() to a condition without a status function, and a skipped job makes
+ * success() false. So a condition with one is only safe when it requires success().
+ */
 function runsAfterSkippedJobs(node) {
-  return conditions(node).some((text) => text.length > MAX_CONDITION || /\b(?:always|failure|cancelled)\s*\(/i.test(text.replace(/'[^']*'/g, "''")));
+  return conditions(node).some((text) => answer(SKIP_ANSWERS, text, () =>
+    text.length > MAX_CONDITION ||
+    (/\b(?:always|failure|cancelled|success)\s*\(/i.test(text.replace(/'[^']*'/g, "''")) && !conditionRequires(text, SUCCESS))));
 }
 
 /**
@@ -273,6 +320,30 @@ function defaultFolder(node) {
   return undefined;
 }
 
+/** Parsed scripts by the node or word that holds them, and then by shell. */
+const SCRIPTS = new WeakMap();
+
+/** Tokens of a script. In the script of a step, characters stand for its expressions. */
+function parseScript(script, shell, masks) {
+  const expressions = [];
+  let text = script;
+  if (masks) {
+    let masked = '';
+    let copied = 0;
+    for (const found of findExpressions(script)) {
+      const code = FIRST_EXPRESSION + expressions.length;
+      if (code > LAST_EXPRESSION) break;
+      expressions.push(found);
+      masked += plainText(script.slice(copied, found.start)) + String.fromCharCode(code).repeat(found.end - found.start);
+      copied = found.end;
+    }
+    text = masked + plainText(script.slice(copied));
+  }
+  // Bodies of here-documents are data, and this reader leaves them out.
+  const { tokens, diagnostics } = analyzeShellTaint(text, [], { shell });
+  return { tokens, diagnostics, expressions };
+}
+
 const placeText = (place) => (place === null ? UNKNOWN : place.join('/'));
 
 /** Follows the steps of one job. */
@@ -320,11 +391,11 @@ class JobReader {
     let text = '';
     let copied = 0;
     for (const found of findExpressions(value)) {
-      text += value.slice(copied, found.start) + this.expressionText(found.text, level);
+      text += plainText(value.slice(copied, found.start)) + this.expressionText(found.text, level);
       if (text.length > MAX_TEXT) return UNKNOWN;
       copied = found.end;
     }
-    return (text + value.slice(copied)).trim();
+    return (text + plainText(value.slice(copied))).trim();
   }
 
   variableText(name) {
@@ -406,7 +477,7 @@ class JobReader {
     this.runVariables = new Set();
     this.folders = [];
     this.expressions = [];
-    this.readScript(step.run.text, 0, 0);
+    this.readScript(step.run.text, step.run.node, 0, 0);
   }
 
   workingFolder(step) {
@@ -439,29 +510,23 @@ class JobReader {
 
   // Scripts --------------------------------------------------------------
 
-  /** Read a script. `fixedStart` is where a script inside a string is reported. */
-  readScript(script, depth, fixedStart) {
+  /**
+   * Read a script. `source` is the node or word that holds it: many steps can
+   * share one script, and it is only parsed once. `fixedStart` is where a
+   * script inside a string is reported.
+   */
+  readScript(script, source, depth, fixedStart) {
     this.workflow.unread -= script.length;
     if (this.workflow.unread < 0) {
       this.workflow.diagnostics.set(LIMIT.code, LIMIT);
       return;
     }
-    let text = script;
-    if (depth === 0) {
-      let masked = '';
-      let copied = 0;
-      for (const found of findExpressions(script)) {
-        const code = FIRST_EXPRESSION + this.expressions.length;
-        if (code > LAST_EXPRESSION) break;
-        this.expressions.push(found);
-        masked += script.slice(copied, found.start) + String.fromCharCode(code).repeat(found.end - found.start);
-        copied = found.end;
-      }
-      text = masked + script.slice(copied);
-    }
     const shell = posixShellScope(this.step).shell ?? 'bash';
-    // Bodies of here-documents are data, and this reader leaves them out.
-    const { tokens, diagnostics } = analyzeShellTaint(text, [], { shell });
+    if (!SCRIPTS.has(source)) SCRIPTS.set(source, new Map());
+    const parsed = SCRIPTS.get(source);
+    if (!parsed.has(shell)) parsed.set(shell, parseScript(script, shell, depth === 0));
+    const { tokens, diagnostics, expressions } = parsed.get(shell);
+    if (depth === 0) this.expressions = expressions;
     for (const diagnostic of diagnostics) this.workflow.diagnostics.set(diagnostic.code, diagnostic);
     this.readTokens(tokens, depth, depth === 0 ? null : fixedStart);
   }
@@ -634,8 +699,15 @@ class JobReader {
   }
 
   readInterpreter(program, options, args, command, pipe, depth) {
+    let isolated = false;
     for (let index = 0; index < args.length; index += 1) {
       const text = this.wordText(args[index]);
+      if (options.isolated?.test(text)) isolated = true;
+      if (options.module?.test(text)) {
+        const module = text.replace(options.module, '') || (args[index + 1] === undefined ? '' : this.label(args[index + 1]));
+        if (!isolated) this.report(this.downloadOf(this.folder), `${program} -m ${module}`.trim());
+        return;
+      }
       if (options.code.test(text)) {
         const code = args[index + 1];
         if (code === undefined || !SHELLS.has(program)) return;
@@ -643,7 +715,7 @@ class JobReader {
         if (printed !== undefined) this.runsFile(printed);
         else if (depth < MAX_NESTED_SHELLS) {
           const { commandStart, folder } = this;
-          this.readScript(code.parts.map((part) => (part.kind === 'literal' ? part.text : part.kind === 'var' ? `\${${part.name}}` : UNKNOWN)).join(''), depth + 1, commandStart);
+          this.readScript(code.parts.map((part) => (part.kind === 'literal' ? part.text : part.kind === 'var' ? `\${${part.name}}` : UNKNOWN)).join(''), code, depth + 1, commandStart);
           this.folder = folder;
         }
         return;
@@ -720,6 +792,14 @@ class JobReader {
 
   /** An archive from a marked folder marks the folder it is unpacked to. */
   readUnpacking(program, args) {
+    const texts = args.map((word) => this.wordText(word));
+    if (program === 'unzip') {
+      if (texts.some((text) => UNZIP_READS.test(text))) return;
+    } else {
+      // The first word can do without a dash: "tar xzf name".
+      if (texts.length > 0 && !texts[0].startsWith('-')) texts[0] = `-${texts[0]}`;
+      if (!texts.some((text) => TAR_UNPACKS.test(text)) || texts.some((text) => TAR_PRINTS.test(text))) return;
+    }
     const target = program === 'unzip' ? ['-d'] : ['-C', '--directory'];
     let folder = this.folder;
     let download;
@@ -751,6 +831,9 @@ function runsAfterWorkflow(root) {
  * }}
  */
 export function collectArtifactExecution(model) {
+  // The answers are only kept for one file.
+  GUARD_ANSWERS.clear();
+  SKIP_ANSWERS.clear();
   const workflows = new Map();
   for (const step of model.steps) {
     if (step.jobNode === null) continue;
