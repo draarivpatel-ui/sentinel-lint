@@ -131,18 +131,40 @@ of an `if` that the test chooses, and after an `if` whose other branch ends in
 `exit` or `return`. A test with any other form around it changes nothing, and
 neither does one whose name can be written again before the use.
 
-The rule is deliberately deterministic and intra-step. It does not model job or
-workflow env propagation, step or job outputs, matrix, artifact or cache
-handoff, composite input propagation, PowerShell or cmd parsing, the full shell
-grammar or control flow, the arguments of functions, or cross-step file dataflow. Direct
-untrusted `${{ ... }}` interpolation in `run:` remains owned by
+The rule is deterministic and also follows untrusted values written to
+`$GITHUB_OUTPUT` across steps in the same job (or composite action) and across
+jobs through `outputs:` and `needs.<job>.outputs`. For output writes, the rule
+currently covers POSIX-like `echo` and `printf` commands redirected (`>`, `>>`,
+`>|`, `<>`) directly to `$GITHUB_OUTPUT` or `${GITHUB_OUTPUT}`, including simple
+local variable copies (`X="$B"`). Job output propagation uses a bounded
+fixed-point pass so circular `needs` graphs always terminate.
+
+Direct interpolation of a tainted `steps.<id>.outputs.<name>` or
+`needs.<job>.outputs.<name>` expression into `run:` is reported here (not by
+`actions/script-injection`), and passing a tainted output through a consumer
+step's `env:` is analyzed with the same quoting and sink rules as direct step
+env values. Outputs written from constants, commit SHAs (`github.sha`,
+`git rev-parse HEAD`), or boolean/hash expressions stay clean.
+
+The rule does not model these output forms yet: heredoc writes
+(`cat <<EOF >> "$GITHUB_OUTPUT"`), grouped redirections
+(`{ echo "k=$V"; } >> "$GITHUB_OUTPUT"`), `tee -a "$GITHUB_OUTPUT"`, subshell
+or pipeline writes, copying `$GITHUB_OUTPUT` into another variable, dynamic
+output key names (`echo "$K=$V" >> "$GITHUB_OUTPUT"`), conditional writes that
+overwrite an earlier value, or PowerShell/cmd output syntax. It also does not
+model job or workflow env propagation, matrix, artifact or cache handoff,
+composite input propagation, PowerShell or cmd parsing, the full shell grammar
+or control flow, the arguments of functions, or cross-step file dataflow.
+Direct untrusted `${{ ... }}` interpolation in `run:` remains owned by
 `actions/script-injection` and is not double-counted here. If a here-document
 ending is shell dependent, the scan is marked incomplete instead of choosing one
 reading silently.
 
-Related evidence identifies the env assignment, the first copy assignment when
-one is present, and up to four unsafe shell uses. Additional uses are omitted
-by the evidence cap and counted in the finding message.
+Related evidence identifies the origin env assignment or untrusted expression,
+any `GITHUB_OUTPUT` write and job `outputs:` forwarding entry, the consumer env
+assignment, the first copy assignment when one is present, and up to four unsafe
+shell uses. Additional uses are omitted by the evidence cap and counted in the
+finding message.
 
 ## actions/unpinned-action
 
