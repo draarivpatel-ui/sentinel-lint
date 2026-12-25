@@ -47,15 +47,16 @@ const WRAPPER_VALUES = new Set(['-u', '-g', '-n', '-k', '-s', '--user', '--group
 
 const SHELLS = new Set(['sh', 'bash', 'dash', 'zsh', 'ksh']);
 const NONE = new Set();
-// Options that take a value, options whose value is a file that runs, and
-// options that replace the file by code or a module name.
+// Options that take a value, options whose value is a file that runs, options
+// that replace the file by code or a module name, and options that only check
+// the syntax of the file. "perl -c" is no such check, because it runs BEGIN blocks.
 const INTERPRETERS = [
-  [/^(?:node|nodejs)$/, { values: new Set(['-C', '--conditions', '--env-file', '--env-file-if-exists']), files: new Set(['-r', '--require', '--import', '--loader', '--experimental-loader']), code: /^(?:-e|-p|-pe|--eval|--print)$/ }],
+  [/^(?:node|nodejs)$/, { values: new Set(['-C', '--conditions', '--env-file', '--env-file-if-exists']), files: new Set(['-r', '--require', '--import', '--loader', '--experimental-loader']), code: /^(?:-e|-p|-pe|--eval|--print)$/, checks: /^(?:-c|--check)$/ }],
   // "-m" looks for the module in the current folder first, unless -I or -P is given.
   [/^python(?:\d+(?:\.\d+)?)?$/, { values: new Set(['-W', '-X']), files: NONE, code: /^-[A-Za-z]*c$/, module: /^-[bBdEhiIOPqsSuvVx]*m/, isolated: /^-[bBdEhiOqsSuvVx]*[IP]/ }],
-  [/^ruby$/, { values: new Set(['-I']), files: new Set(['-r']), code: /^-[a-z]*e$/ }],
+  [/^ruby$/, { values: new Set(['-I']), files: new Set(['-r']), code: /^-[a-z]*e$/, checks: /^-[lnpsSuvwy]*c/ }],
   [/^perl$/, { values: new Set(['-I']), files: NONE, code: /^-[A-Za-z]*[eE]$/ }],
-  [/^php$/, { values: new Set(['-c', '-d']), files: new Set(['-f']), code: /^-r$/ }],
+  [/^php$/, { values: new Set(['-c', '-d']), files: NONE, code: /^-r$/, checks: /^-l$/ }],
   [/^(?:tsx|ts-node)$/, { values: new Set(['-P', '--project', '--tsconfig', '--env-file', '--env-file-if-exists']), files: new Set(['-r', '--require', '--import']), code: /^(?:-e|-p|--eval|--print)$/ }],
 ];
 // Letters in front of an option that takes a value, such as the f in "-xzf name".
@@ -69,7 +70,7 @@ const UNZIP_FOLDER = /^-[^-dPx]*d(.*)$/s;
 // Lists, tests or prints an archive and writes no files.
 const UNZIP_READS = /^-[^-dPx]*[cltpvzZ]/;
 
-const SHELL_OPTIONS = { values: { has: (text) => /^[-+][A-Za-z]*[oO]$/.test(text) }, files: new Set(['--rcfile', '--init-file']), code: /^-[A-Za-z]*c$/ };
+const SHELL_OPTIONS = { values: { has: (text) => /^[-+][A-Za-z]*[oO]$/.test(text) }, files: new Set(['--rcfile', '--init-file']), code: /^-[A-Za-z]*c$/, checks: /^-[A-Za-z]*n[A-Za-z]*$/ };
 
 // Subcommands that run scripts of the project in the current folder.
 const PACKAGE_MANAGERS = {
@@ -77,6 +78,9 @@ const PACKAGE_MANAGERS = {
   pnpm: { folder: ['--dir', '-C'], runs: /^(?!(?:audit|config|licenses|list|ls|outdated|store|view|why)$)/ },
   yarn: { folder: ['--cwd'], runs: /^(?!(?:audit|cache|config|info|licenses|list|outdated|versions|why)$)/, alone: true },
 };
+
+// Any other name comes from the registry or from GitHub, also when a folder has the same name.
+const LOCAL_PACKAGE = /^[./~\ue000-\ue002]|\.(?:tgz|tar|tar\.gz)$/i;
 
 /** Event names that no pull request from a fork can cause. */
 const TRUSTED_EVENTS = '(?:push|schedule|workflow_dispatch|repository_dispatch|release|create|delete|merge_group)';
@@ -88,6 +92,8 @@ const GUARD = new RegExp(
       `'${TRUSTED_EVENTS}'\\s*==\\s*${RUN}\\.event`,
       `${RUN}\\.head_repository\\.full_name\\s*==\\s*github\\.repository`,
       `github\\.repository\\s*==\\s*${RUN}\\.head_repository\\.full_name`,
+      `${RUN}\\.head_repository\\.id\\s*==\\s*github\\.repository_id`,
+      `github\\.repository_id\\s*==\\s*${RUN}\\.head_repository\\.id`,
     ].join('|') +
     ')$',
   'i'
@@ -371,7 +377,11 @@ class JobReader {
   envText(name, kind, level) {
     for (let index = level; index < this.envs.length; index += 1) {
       const value = this.envs[index][kind].get(name);
-      if (value !== undefined) return this.valueText(value, index + 1);
+      if (value === undefined) continue;
+      // Kept for the step, because values can use each other many times.
+      const key = `${index} ${kind} ${name}`;
+      if (!this.envAnswers.has(key)) this.envAnswers.set(key, this.valueText(value, index + 1));
+      return this.envAnswers.get(key);
     }
     return null;
   }
@@ -469,6 +479,7 @@ class JobReader {
     this.step = step;
     this.scope = step.scope;
     this.envs = [envNames(step.node), this.jobEnv, this.workflowEnv];
+    this.envAnswers = new Map();
     this.folder = [WORKSPACE];
     const guarded = hasGuard(step.node);
     if (step.uses !== null) {
@@ -664,6 +675,8 @@ class JobReader {
       } else if (DECLARATIONS.has(text)) {
         declares = true;
       } else if (WRAPPERS.has(text)) {
+        // "command -v name" only looks the name up.
+        if (text === 'command' && /^-p?[vV]/.test(words[index]?.text ?? '')) return [];
         while (index < words.length && (words[index].text.startsWith('-') || (text === 'timeout' && /^\d/.test(words[index].text)))) {
           index += WRAPPER_VALUES.has(words[index].text) ? 2 : 1;
         }
@@ -704,6 +717,7 @@ class JobReader {
 
   readInterpreter(program, options, args, command, pipe, depth) {
     let isolated = false;
+    let checks = false;
     for (let index = 0; index < args.length; index += 1) {
       const text = this.wordText(args[index]);
       if (options.isolated?.test(text)) isolated = true;
@@ -712,7 +726,10 @@ class JobReader {
         if (!isolated) this.report(this.downloadOf(this.folder), `${program} -m ${module}`.trim());
         return;
       }
+      // The file itself does not run then, but a file that is loaded before it does.
+      if (options.checks?.test(text)) checks = true;
       if (options.code.test(text)) {
+        if (checks) return;
         const code = args[index + 1];
         if (code === undefined || !SHELLS.has(program)) return;
         const printed = this.printedWords(code).find((word) => this.downloadOf(this.place(word)) !== undefined);
@@ -733,14 +750,14 @@ class JobReader {
       } else if (options.values.has(text)) index += 1;
       else if (text === '-' || text === '-s') break;
       else if (text === '--') {
-        if (args[index + 1] !== undefined) this.runsFile(args[index + 1]);
+        if (args[index + 1] !== undefined && !checks) this.runsFile(args[index + 1]);
         return;
       } else if (!text.startsWith('-') && !text.startsWith('+')) {
-        this.runsFile(args[index]);
+        if (!checks) this.runsFile(args[index]);
         return;
       }
     }
-    this.runsInput(command, pipe, program);
+    if (!checks) this.runsInput(command, pipe, program);
   }
 
   readMake(program, args) {
@@ -765,6 +782,7 @@ class JobReader {
     let folder = this.folder;
     let subcommand = null;
     let installed;
+    let isGlobal = false;
     for (let index = 0; index < args.length; index += 1) {
       const text = this.wordText(args[index]);
       if (text === '--') break;
@@ -772,14 +790,16 @@ class JobReader {
       if (option !== undefined) {
         const value = text === option ? this.wordText(args[(index += 1)] ?? { parts: [] }) : text.slice(option.length + 1);
         folder = toPlace(value, this.folder);
-      } else if (text === '--ignore-scripts' || text === '--global' || text === '-g' || text === '--version' || text === '-v' || text === '--help') return;
+      } else if (text === '--ignore-scripts' || text === '--version' || text === '-v' || text === '--help') return;
+      else if (text === '--global' || text === '-g') isGlobal = true;
       else if (text.startsWith('-')) continue;
       else if (subcommand === null) subcommand = text;
       // A package file or folder from the artifact brings its own scripts.
-      else if (/^(?:i|install|add)$/.test(subcommand)) installed ??= this.downloadOf(this.place(args[index]));
+      else if (/^(?:i|install|add)$/.test(subcommand) && LOCAL_PACKAGE.test(text)) installed ??= this.downloadOf(this.place(args[index]));
     }
     if (subcommand === null ? manager.alone !== true : !manager.runs.test(subcommand)) return;
-    this.report(this.downloadOf(folder) ?? installed, subcommand === null ? program : `${program} ${subcommand}`);
+    // A global install does not run the scripts of the project in the folder.
+    this.report((isGlobal ? undefined : this.downloadOf(folder)) ?? installed, subcommand === null ? program : `${program} ${subcommand}`);
   }
 
   /** gh run download <run-id> [--dir folder] */
