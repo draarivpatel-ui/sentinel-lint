@@ -1569,6 +1569,46 @@ Not covered: an algorithm name taken from a variable, as in
 `hashlib.new(algorithm, data)`, and `usedforsecurity` passed through
 `**kwargs`.
 
+## repo/python-tarfile-extractall
+
+- Severity: warning
+- CWE: CWE-22
+- Files: `**/*.py`
+
+Flags `.extractall(...)` in Python files that import `tarfile` when no `filter`
+is passed, and when it is `"fully_trusted"`, `tarfile.fully_trusted_filter` or
+`None`.
+
+A tar archive can hold names such as `../../.bashrc`, absolute paths, and links
+that point outside. Before Python 3.14, `extractall` follows them when no filter
+is given, so an archive from someone else can overwrite any file that the
+program can write. Python 3.14 uses the `data` filter by default, but the same
+file is still open on older versions.
+
+```python
+# finding
+with tarfile.open(path) as archive:
+    archive.extractall(target)
+
+# safe
+with tarfile.open(path) as archive:
+    archive.extractall(target, filter="data")
+```
+
+Pass `filter="data"`, or `filter="tar"` when the archive needs to keep more of
+its file modes. The argument exists since Python 3.12 and in the security
+releases of 3.8 to 3.11.
+
+A call on an archive that was opened with `zipfile`, `py7zr` or `rarfile` in the
+same file is not reported, because those have no `filter`. A filter that is a
+variable, a function or part of `**kwargs` is not known and not reported
+either. A file that sets `extraction_filter`, as in
+`tarfile.TarFile.extraction_filter = tarfile.data_filter`, may leave `filter`
+out.
+
+Not covered: `extract` for single members, `shutil.unpack_archive`, and a list
+of checked names in `members`, which is still reported.
+
 ## repo/python-marshal-loads
 
 Severity: `error` | CWE: CWE-502 | Applies to: `**/*.py`
