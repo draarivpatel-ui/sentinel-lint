@@ -145,6 +145,7 @@ const LARGE_INPUTS = {
   'one long condition for many steps': [W, `x: &x "${lines('(a||')}"\n${AFTER}  a:\n    steps:\n${lines('      - {run: a, if: *x}\n')}`],
   'one condition below the limit for many steps': [W, `x: &x "${'('.repeat(4999)}a${')'.repeat(4999)}"\ns: &s {run: a, if: *x}\n${AFTER}  a:\n    steps: [${'*s, '.repeat(10_000)}]\n`],
   'one condition below the limit for many jobs': [W, `x: &x "success() || ${'('.repeat(4990)}a${')'.repeat(4990)}"\n${AFTER}  g: {if: "github.event.workflow_run.event == 'push'", steps: [{run: a}]}\n${numbered((i) => `  j${i}: {needs: g, if: *x, steps: [{run: a}]}\n`, 5000)}`],
+  'env values that use each other many times after an artifact': [W, `env: {C: ''}\n${AFTER}  a:\n    env: {B: "${'${{env.C}}'.repeat(400)}"}\n    steps:\n      - {run: "${'bash $A;'.repeat(400)}", env: {A: "${'${{env.B}}'.repeat(400)}"}}\n`],
   'one env for many steps after an artifact': [W, `x: &x {${numbered((i) => `A${i}: 1, `, 1000)}}\n${AFTER}  a:\n    steps:\n${lines('      - {run: "bash $A1", env: *x}\n', 2000)}`],
   'regular expressions that never close': ['a.js', lines(' /[', 2 * HALF)],
 };
