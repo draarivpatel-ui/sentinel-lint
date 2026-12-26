@@ -861,7 +861,7 @@ const tlsRejectUnauthorizedFalse = defineRule({
 // `import`, and `def run(cmd, shell=True)` declares a function and calls
 // nothing.
 const pythonCallPartRe = (modules, argument) => new RegExp(
-  String.raw`(?<![\w.])(?:from\s+(?<fromModule>${modules.join('|')})\s+import\s+(?:\((?<fromBracket>[^()]*)\)|(?<fromLine>(?:[^\n;\\]|\\(?:\r?\n|.))*))|from\s+(?:[A-Za-z_][\w.]*|\.+[A-Za-z_][\w.]*|\.+)\s+import\s+(?:\([^()]*\)|(?:[^\n;\\]|\\(?:\r?\n|.))*)|import\s+(?<imports>(?:[^\n;\\]|\\(?:\r?\n|.))*)|def\s+[A-Za-z_]\w*\s*\(|(?<name>[A-Za-z_]\w*)\s*(?:\.\s*(?<attribute>[A-Za-z_]\w*)\s*)?\()|[()]|(?<![\w.])(?<argument>${argument})\b`, 'g');
+  String.raw`(?<![\w.])(?:from\s+(?<fromModule>${modules.join('|')})\s+import\s+(?:\((?<fromBracket>[^()]*)\)|(?<fromLine>(?:[^\n;\\]|\\(?:\r?\n|.))*))|from\s+(?:[A-Za-z_][\w.]*|\.+[A-Za-z_][\w.]*|\.+)\s+import\s+(?:\([^()]*\)|(?:[^\n;\\]|\\(?:\r?\n|.))*)|import\s+(?<imports>(?:[^\n;\\]|\\(?:\r?\n|.))*)|def\s+[A-Za-z_]\w*\s*\(|(?<lambda>lambda)\b|(?<name>[A-Za-z_]\w*)\s*(?:\.\s*(?<attribute>[A-Za-z_]\w*)\s*)?\()|[()[\]{},]|:(?!=)|(?<![\w.])(?<argument>${argument})\b(?=(?:\s|\\\r?\n)*(?:[,)]|$))`, 'g');
 
 const PYTHON_IMPORT_NAME_RE = /^([A-Za-z_]\w*|\*)(?:\s+as\s+([A-Za-z_]\w*))?$/;
 const PYTHON_MODULE_NAME_RE = /^([A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)(?:\s+as\s+([A-Za-z_]\w*))?$/;
@@ -933,6 +933,12 @@ function pythonCallFinder(functions, argument) {
     const functionNames = new Map();
     const candidates = new Map();
     const open = [];
+    const argumentSpace = /(?:\s|\\\r?\n)*/y;
+    const nextArgument = (offset) => {
+      argumentSpace.lastIndex = offset;
+      argumentSpace.exec(masked);
+      return argumentSpace.lastIndex;
+    };
     for (const match of masked.matchAll(partRe)) {
       const { fromModule, fromBracket, fromLine, imports, name, attribute } = match.groups;
       if (fromModule !== undefined) {
@@ -955,17 +961,31 @@ function pythonCallFinder(functions, argument) {
           if (functions.has(boundModule)) moduleNames.set(imported[2] ?? boundModule, boundModule);
         }
       } else if (name !== undefined) {
-        open.push({ index: match.index, name, attribute });
-      } else if (match[0].endsWith('(')) {
+        open.push({
+          index: match.index,
+          name,
+          attribute,
+          argumentStart: nextArgument(match.index + match[0].length),
+          lambdaHeaders: 0,
+        });
+      } else if (match[0].endsWith('(') || match[0] === '[' || match[0] === '{') {
         open.push(null);
-      } else if (match[0] === ')') {
+      } else if (match[0] === ')' || match[0] === ']' || match[0] === '}') {
         open.pop();
-      } else if (match.groups.argument !== undefined) {
-        // The argument belongs to the innermost open call, if there is one. The
-        // call is only a candidate until the imports of the whole file are
-        // known, which they are once this single pass ends.
+      } else {
         const call = open.at(-1);
-        if (call) candidates.set(call.index, call);
+        if (!call) continue;
+        // Commas in a lambda's parameter list do not start call arguments.
+        if (match.groups.lambda !== undefined) {
+          call.lambdaHeaders += 1;
+        } else if (match[0] === ':' && call.lambdaHeaders > 0) {
+          call.lambdaHeaders -= 1;
+        } else if (match[0] === ',' && call.lambdaHeaders === 0) {
+          call.argumentStart = nextArgument(match.index + 1);
+        } else if (match.groups.argument !== undefined && match.index === call.argumentStart) {
+          // Resolve the candidate after collecting imports from the whole file.
+          candidates.set(call.index, call);
+        }
       }
     }
     const calls = [];

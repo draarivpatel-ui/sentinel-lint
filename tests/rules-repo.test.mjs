@@ -1673,6 +1673,11 @@ test('repo/python-verify-false leaves checked, unrelated and quoted calls clean'
       'requests.get(url, params=build(verify=False))',
       'requests.get(url, no_verify=False)',
       'requests.get(url, verify=FalseValue)',
+      'requests.get(url, verify=False or True)',
+      'requests.get(url, verify=False == enabled)',
+      'requests.get(url, verify=False if testing else True)',
+      'requests.get(url, hooks={"response": lambda response, verify=False, **kw: response})',
+      'requests.get(url, hooks=lambda response, verify=False, **kw: response)',
       'requests.codes(verify=False)',
       'httpx.post(url, json={"verify": False})',
       'jwt.decode(token, verify=False)',
@@ -1698,4 +1703,17 @@ test('repo/python-verify-false caps findings and stays fast on open calls', asyn
   });
   assert.equal(byRule(result, VERIFY_RULE).length, 50);
   assert.ok(performance.now() - start < 5000);
+});
+
+test('repo/python-verify-false finds a literal keyword beside nested expressions', async (t) => {
+  const result = await scanTree(t, {
+    'app.py': [
+      'requests.get(url, hooks=lambda response, verify=True: response, verify=False)',
+      'requests.get(url, hooks={"response": lambda response, verify=True: response},',
+      '             verify = False  # a comment before the closing delimiter',
+      ')',
+      'requests.get(url, hooks=[requests.get(url, verify=False)])',
+    ].join('\n'),
+  });
+  assert.deepEqual(byRule(result, VERIFY_RULE).map(({ line, column }) => [line, column]), [[1, 1], [2, 1], [5, 26]]);
 });
