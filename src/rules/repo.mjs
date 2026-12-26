@@ -931,9 +931,12 @@ function maskPythonSource(text) {
  * Finds calls of module functions that have an argument such as shell=True of
  * their own, not of a call inside them. `functions` maps each module to the
  * names of its functions. The result gives the start of each call in a masked
- * text, with the module and function that it names.
+ * text, with the module and function that it names. `strict` also needs the
+ * argument to stand where one can start, which leaves out a parameter default
+ * of a lambda. Without it, a bracket left over from a string that the mask
+ * cannot read, such as a nested f-string, does not hide the argument.
  */
-function pythonCallFinder(functions, argument) {
+function pythonCallFinder(functions, argument, strict) {
   const partRe = pythonCallPartRe([...functions.keys()], argument);
   return (masked) => {
     // `subprocess.run(...)` is reported with or without its import, as before.
@@ -976,9 +979,9 @@ function pythonCallFinder(functions, argument) {
           argumentStart: nextArgument(match.index + match[0].length),
           lambdaHeaders: 0,
         });
-      } else if (match[0].endsWith('(') || match[0] === '[' || match[0] === '{') {
+      } else if (match[0].endsWith('(') || (strict && /^[[{]$/.test(match[0]))) {
         open.push(null);
-      } else if (match[0] === ')' || match[0] === ']' || match[0] === '}') {
+      } else if (match[0] === ')' || (strict && /^[\]}]$/.test(match[0]))) {
         open.pop();
       } else {
         const call = open.at(-1);
@@ -990,7 +993,7 @@ function pythonCallFinder(functions, argument) {
           call.lambdaHeaders -= 1;
         } else if (match[0] === ',' && call.lambdaHeaders === 0) {
           call.argumentStart = nextArgument(match.index + 1);
-        } else if (match.groups.argument !== undefined && match.index === call.argumentStart) {
+        } else if (match.groups.argument !== undefined && (!strict || match.index === call.argumentStart)) {
           // Resolve the candidate after collecting imports from the whole file.
           candidates.set(call.index, call);
         }
@@ -1013,6 +1016,7 @@ function pythonCallFinder(functions, argument) {
 const shellTrueCalls = pythonCallFinder(
   new Map([['subprocess', new Set(['run', 'Popen', 'call', 'check_call', 'check_output'])]]),
   String.raw`shell\s*=\s*True`,
+  false,
 );
 
 const verifyFalseCalls = pythonCallFinder(
@@ -1022,6 +1026,7 @@ const verifyFalseCalls = pythonCallFinder(
   ]),
   // Only the whole value False: `verify=False or True` checks certificates.
   String.raw`verify\s*=\s*False\b(?=(?:\s|\\\r?\n)*(?:[,)]|$))`,
+  true,
 );
 
 const pythonSubprocessShellTrue = defineRule({

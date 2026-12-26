@@ -1741,6 +1741,12 @@ test('a regex returned by an arrow function is not a call', async (t) => {
   assert.deepEqual(byRule(result, 'repo/dangerous-eval').map((hit) => hit.line), [2, 3]);
 });
 
+test('repo/python-subprocess-shell-true reads past a nested f-string', async (t) => {
+  const lines = ['f"echo {x.split("[")[0]}"', 'f"echo {x.strip("}")}"', 'f"echo {d["lambda"]}"'].map((command) => `subprocess.run(${command}, shell=True)`);
+  const result = await scanTree(t, { 'run.py': ['import subprocess', ...lines].join('\n') });
+  assert.deepEqual(byRule(result, 'repo/python-subprocess-shell-true').map((hit) => hit.line), [2, 3, 4]);
+});
+
 test('repo/python-subprocess-shell-true still reports a conditional shell=True', async (t) => {
   const result = await scanTree(t, {
     'run.py': [
