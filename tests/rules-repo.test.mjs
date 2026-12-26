@@ -1740,3 +1740,15 @@ test('a regex returned by an arrow function is not a call', async (t) => {
   });
   assert.deepEqual(byRule(result, 'repo/dangerous-eval').map((hit) => hit.line), [2, 3]);
 });
+
+test('repo/python-subprocess-shell-true still reports a conditional shell=True', async (t) => {
+  const result = await scanTree(t, {
+    'run.py': [
+      'import os, subprocess',
+      "subprocess.run(cmd, shell=True if os.name == 'nt' else False)",
+      'subprocess.run(cmd, shell=True or fallback)',
+      'subprocess.run(cmd, shell=False)',
+    ].join('\n'),
+  });
+  assert.deepEqual(byRule(result, 'repo/python-subprocess-shell-true').map((hit) => hit.line), [2, 3]);
+});
