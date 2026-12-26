@@ -6,8 +6,14 @@ All notable changes to sentinel-lint are documented in this file. The format is 
 
 ### Added
 
+- Added `terraform/docdb-unencrypted-cluster`, which reports a DocumentDB cluster that sets `storage_encrypted = false`. Contributed by [@Devesh-Yadav10](https://github.com/Devesh-Yadav10) in [#212](https://github.com/draarivpatel-ui/sentinel-lint/pull/212).
 - Added `terraform/redshift-publicly-accessible`, which reports a Redshift cluster that sets `publicly_accessible = true`. Contributed by [@vivekaashyap](https://github.com/vivekaashyap) in [#209](https://github.com/draarivpatel-ui/sentinel-lint/pull/209).
 - Added `repo/python-verify-false`, which reports `requests` and `httpx` calls with `verify=False`, which turns off the check of TLS certificates. Contributed by [@thecodeworm](https://github.com/thecodeworm) in [#103](https://github.com/draarivpatel-ui/sentinel-lint/pull/103).
+
+### Fixed
+
+- `actions/expression-dataflow` now reports `tar "${files[@]}"` when Bash has already split an untrusted value in `files=($CHANGED_FILES)`. Quoting the array at that point does not put the words back together.
+- `actions/expression-dataflow` follows text written to a script through a shell-allocated file descriptor when the same command opens and uses it. Contributed by [@thecodeworm](https://github.com/thecodeworm) in [#211](https://github.com/draarivpatel-ui/sentinel-lint/pull/211).
 
 ## [0.13.0] - 2026-12-25
 
