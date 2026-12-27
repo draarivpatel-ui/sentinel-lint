@@ -171,6 +171,9 @@ function readStep(yaml, item, context) {
   const uses = scalarText(usesNode);
   const usesPosition = uses === null ? null : yaml.position(firstText(usesNode));
   return {
+    node: step,
+    jobNode: context.jobNode ?? null,
+    workflowNode: context.workflowNode ?? null,
     jobName: context.jobName ?? null,
     startLine: yaml.position(item.start).line,
     endLine: yaml.position(step.end).line,
@@ -624,6 +627,8 @@ function buildModel(text, allowance = MAX_REPEATED_CHARACTERS) {
         }
         const envScope = nestScope(jobScope, mapEntries(job.value, 'env').flatMap((entry) => readNamedValues(yaml, entry.value)));
         addSteps(mapEntries(job.value, 'steps'), {
+          jobNode: resolveNode(job.value),
+          workflowNode: root,
           jobName,
           jobShell: readDefaultsShell(job.value),
           workflowShell,
