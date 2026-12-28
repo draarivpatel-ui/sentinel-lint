@@ -255,7 +255,22 @@ test('stays fast: a very long path in uses, which lowers no finding', async (t) 
   assert.deepEqual(await severities('./.github/actions/x'), [['.github/workflows/a.yml', false]]);
   assert.deepEqual(await severities('owner/repo@v1'), [['.github/workflows/a.yml', true]]);
   const start = process.cpuUsage();
-  for (const path of [`./${'../'.repeat(330_000)}x`, `owner/repo/${'../'.repeat(330_000)}x@v1`]) assert.deepEqual(await severities(path), [['.github/workflows/a.yml', false]]);
+  for (const path of [`./${'../'.repeat(330_000)}x`, `owner/repo/${'../'.repeat(330_000)}x@v1`, `owner/repo@${'v'.repeat(1_000_000)}`]) assert.deepEqual(await severities(path), [['.github/workflows/a.yml', false]]);
   const { user } = process.cpuUsage(start);
   assert.ok(user / 1000 < LIMIT_MS, `${user / 1000} ms`);
+});
+
+test('stays fast: a hostile HTML page grows linearly', async (t) => {
+  const line = "document.write(['a'].join(''));\n";
+  const page = (size) => `<script>${line.repeat(Math.floor(size / line.length))}</script>`;
+  const measure = async (size) => {
+    const started = process.cpuUsage();
+    await scanTree(t, { 'test/a.html': page(size) });
+    const used = process.cpuUsage(started);
+    return (used.user + used.system) / 1000;
+  };
+  const small = await measure(250_000);
+  const large = await measure(500_000);
+  // Doubling a linear scan costs about twice as much, not four times as much.
+  assert.ok(large < small * 2.25 + 150, `250 KB: ${small.toFixed(0)} ms, 500 KB: ${large.toFixed(0)} ms`);
 });

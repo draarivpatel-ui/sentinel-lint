@@ -10,6 +10,12 @@ All notable changes to sentinel-lint are documented in this file. The format is 
 
 ### Changed
 
+- `repo/dangerous-eval` and `repo/dangerous-html-sink` report a call in a test, a fixture or a benchmark as a warning, no longer as an error, when the file writes the whole value itself, as in `eval("1 + 1")`. In a plain `<script>` block on an HTML test page, writing only quoted strings with `document.write(["a", "b"].join(""))` also gets a warning, unless a `<` or `>` stands before it in the block or the page holds `<svg>`, `<math>`, `<frameset>` or a broken comment. A note says why. Parameters, imports and unknown call results stay errors. In the GitHub Action, whose default is `fail-on: high`, these findings no longer fail the build. On the command line the default `--fail-on warning` still fails for them, `--fail-on error` does not. `"lowerTestFindings": false` in the configuration turns this off, and [the documentation](docs/configuration.md#findings-in-tests) has the list of names. Baselines and fingerprints stay valid.
+- `repo/hardcoded-token` no longer reports tokens that only count up or down or repeat a character, tokens of Slack, Anthropic and fine-grained ones of GitHub that are only words, closed private key blocks without a key in them, and a few examples that services print in their documentation. Nothing else changes for tokens, in tests either.
+- `repo/dangerous-eval` no longer reports a function that is declared with the name `eval`, and calls without an argument.
+- `repo/dangerous-html-sink` no longer reports numbers such as `value.toFixed(2)`, a condition with fixed text on both sides, fixed text in `document.write` and `dangerouslySetInnerHTML`, optional properties of types, and reads in the first argument of `expect` or `assert`.
+- `repo/child-process-injection` no longer reports `7z`, `unzip` and a few other tools that start no program, when they get a list of arguments, as in `exec.exec('7z', ['x', file])` of `@actions/exec`.
+- `repo/committed-dotenv` no longer reports files with only placeholders and harmless settings, such as `PORT=3000`. When a doubtful comment needs a location, it points to the first harmless setting; a file with only empty values and placeholders is not reported.
 - A scan reads up to 100,000 files, no longer 20,000. A repository with a number between the two was an incomplete scan and is a complete one now, so its first scan takes longer and can report many more findings, all from files that were not read before. An input of a workflow or action can become a warning, because all of its callers are known now. A `maxFiles` in the configuration works as before.
 - A scan stops when the texts of the files take 40 percent of the memory that Node.js has, and at 1 GB at the latest. It is incomplete then, with `text-limit` as the reason, and the message says what helps. Before, such a scan could end without a report because the memory was full. A `maxFiles` above 100,000 raises the 1 GB too.
 - A report holds up to 300,000 findings, or fewer with little memory. A scan with more is incomplete, with `finding-scan-limit` as the reason, and leaves out those with the lowest severity first. Before, such a scan could end without a report.
@@ -18,6 +24,7 @@ All notable changes to sentinel-lint are documented in this file. The format is 
 
 ### Fixed
 
+- `repo/dangerous-html-sink` no longer needs very long for a page with many `.innerHTML =` in one comment.
 - `actions/expression-dataflow` no longer keeps the old text of an emptied script file because of an `&` in text that is only written down, as in `echo "R&D" > log.txt` or `echo "url=...?a=1&b=2" >> "$GITHUB_OUTPUT"`. Text in a file that the script also uses still counts.
 - A scan no longer slows down when several files have the same content and many findings, or when `uses:` in a workflow has a very long path.
 - `actions/pull-request-target-checkout` now reports a privileged workflow that checks out a literal `refs/pull/.../head` or `refs/pull/.../merge` ref. Refs built from a value, as in `refs/pull/${{ inputs.pr }}/merge`, were already reported.

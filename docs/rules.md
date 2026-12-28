@@ -1621,8 +1621,24 @@ database passwords (also inside a connection string) and PEM private key
 headers. A match with a word such as `example`, `placeholder` or `your_` within
 120 characters on the same line is skipped.
 
-A PEM private key header is skipped only when nothing in the file looks like
-its key. All of this has to be true:
+A token is also skipped when its own shape shows that nobody was given it:
+
+- it only counts up or repeats a character, in runs of four and more, as in
+  `ghp_1234567890abcdefghijklmnopqrstuvwxyz`
+- a Slack, Anthropic or fine grained GitHub token that is only words, as in
+  `xoxb-not-a-real-token`
+- it is one of a few examples that GitHub, Slack, Google, AWS and RFC 8410 print in
+  their own documentation. The list with its sources is in `src/rules/made-up-tokens.mjs`
+- a private key block with an end that has fewer than 40 key characters in it, as in
+  `[ long key omitted ]`, `<private key>` or `...`. With a quote, a variable or
+  anything else in between that can bring the key in, or with a loose key
+  elsewhere in the file, it is reported
+
+The folder and the name of a file never matter here. A key in a test is reported as
+critical like any other, because many of them work.
+
+A PEM private key header without its end is skipped only when nothing in the file
+looks like its key. All of this has to be true:
 
 - a closing quote, a backtick, a slash that ends a regular expression or `...`
   comes right after the header
@@ -1647,6 +1663,13 @@ inside a `${...}` placeholder counts as code. Comments
 and strings are blanked with a scanner that preserves offsets, so reported line
 and column values still match the source.
 
+A function or method that is only declared with the name `eval`, and `eval()` or
+`new Function()` without an argument, run no text and are not reported. A call with
+fixed text, as in `new Function("return this")`, is.
+
+In a test, a fixture or a benchmark that writes the whole text itself, the finding is a
+warning, see [Findings in tests](configuration.md#findings-in-tests).
+
 ## repo/dangerous-html-sink
 
 - Severity: error
@@ -1655,15 +1678,38 @@ and column values still match the source.
 
 Flags `dangerouslySetInnerHTML`, `.innerHTML =` / `.outerHTML =` and
 `document.write`. The assignment can also be `+=`, `??=`, `||=` or `&&=`, and a
-comparison is not one. Assignments to `innerHTML` or `outerHTML` are ignored when
-the entire value is fixed: a single string literal, a template literal without
-interpolation, fixed strings joined with `+`, or `null`, with brackets around
-the value or a joined piece allowed. One variable among the joined pieces and
-interpolated templates are still reported. `props.dangerouslySetInnerHTML` and its
-`__html` are ignored in a comparison with `==`, `!=`, `===` or `!==`, also behind
-`typeof`, and as the whole condition in `if (props.dangerouslySetInnerHTML)`. Every
+comparison is not one. A write is ignored when the entire value is fixed:
+
+- a single string literal, a template literal without interpolation, a number,
+  `undefined` or `null`
+- a call that can only give a number: `toFixed`, `toPrecision`, `toExponential`,
+  `Number`, `parseInt`, `parseFloat` and the functions of `Math`. Such calls may
+  also stand in a template, as in `` `${share.toFixed(1)}%` ``
+- fixed strings and such numbers joined with `+`, with brackets around the value or
+  a joined piece allowed
+- a condition with a fixed value on both sides, as in `open ? "Close" : "Open"`
+
+That goes for every argument of `document.write` and for the `__html` of
+`dangerouslySetInnerHTML` too. One variable among the joined pieces or in a template
+is still reported, and so are `items.length`, a value from another variable, a prop,
+a copy of other HTML and the result of a sanitizer, because the rule cannot tell what
+they hold. A value from a variable stays reported through `=`, `+=`, `||=`, `??=`,
+chained assignments and assignments in brackets.
+
+`props.dangerouslySetInnerHTML` and its `__html` are ignored in a comparison with
+`==`, `!=`, `===` or `!==`, also behind `typeof`, as the whole condition in
+`if (props.dangerouslySetInnerHTML)`, and as the first argument of `expect` or `assert`. An
+optional property of a type, `dangerouslySetInnerHTML?:`, is ignored as well. Every
 other use is reported. Use `textContent`, an escaping template engine or a
 maintained sanitizer.
+
+In a test, a fixture or a benchmark that writes the whole value itself, the finding is a
+warning. In a plain `<script>` block on an HTML test page, this includes an inline
+list of quoted strings with a quoted separator as the only argument of
+`document.write`. A variable in that list or as its separator keeps the error. So does a
+`<` or `>` before the call in the same block, and a page with `<svg>`, `<math>`,
+`<frameset>` or a broken comment such as `<!-->`. See
+[Findings in tests](configuration.md#findings-in-tests).
 
 ## repo/child-process-injection
 
@@ -1675,6 +1721,13 @@ maintained sanitizer.
 Flags `exec` and `execSync` calls whose first argument is a template literal
 with interpolation or a concatenation. Use `execFile` or `spawn` with an
 argument array so no shell parses the data.
+
+A call with a tool and a list of arguments, as in `exec.exec('7z', ['x', file])` of
+`@actions/exec`, is not the `exec` of `child_process` and starts no shell. It is not
+reported when the tool is one of `7z`, `unzip`, `gzip`, `gunzip`, `cp`, `mv`, `mkdir`,
+`touch`, `chmod`, `cat` and `echo`, which start no other program, and the options are
+written in the call and do not name `shell`. Every other tool is still reported, because
+many run code from an argument, as `node -p`, `awk`, `find -exec` and `git -c` do.
 
 `exec` on a regular expression runs no command, so `/^a/.exec(text + x)` is not
 reported. That is also true for a `const` that holds a regular expression, when
@@ -1705,9 +1758,19 @@ in a public issue before a fix exists.
 - CWE: CWE-538
 - Files: `.env`, `.env.*` and filenames ending in `.env`
 
-Flags dotenv files containing non-empty, non-placeholder values that may
-expose sensitive configuration. Non-placeholder values are not necessarily
-credentials, so the rule reports a warning.
+Flags dotenv files with a value that may be a secret. Not every such value is a
+credential, so the rule reports a warning.
+
+A file with only placeholders and harmless settings is not reported. A setting is
+harmless when its name does not speak of a secret, as `KEY`, `TOKEN`, `PASS`, `PSK` or
+`WALLET` do, and its value is a short text of words, versions, numbers, paths or
+addresses, as in `PORT=3000`, `LOG_LEVEL=debug` or `DB_URL=postgres://db:5432/app`. An
+address with a login or a query, a random looking value, a long number and four or more
+words in a row are not harmless. A simple password under a name that says nothing about
+it, as in `COLOR=hunter`, cannot be told from a setting. When no
+setting may be a secret, but a line cannot be read or a comment holds such a value, the
+file is reported at its first harmless setting, and not at all without one. A file with
+only empty values and placeholders is not reported.
 
 Example and sample files are also scanned. Empty values, `true` and `false`,
 obvious placeholders, local addresses such as `http://localhost:8080/api`,
@@ -1716,8 +1779,7 @@ masked value is only asterisks or only the letter `x`, such as `*****` or
 `xxxxxxxx`. A key prefix `sk-` or `sb_publishable_` followed by `...`, such as
 `sk-...`, is ignored too. A placeholder word or a local host next to the shape
 of a token, a random looking value, a password or a query string is not. Only
-the first non-placeholder assignment per file is reported, without exposing its
-value.
+one line per file is reported, without exposing its value.
 
 ```dotenv
 # finding

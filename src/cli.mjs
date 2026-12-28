@@ -792,6 +792,7 @@ const STARTER_CONFIG = {
   trustedNonRootImages: [],
   trustedArtifactOnlyScratchStages: [],
   trustedActionsLockEnforcement: false,
+  lowerTestFindings: true,
 };
 
 async function commandInit(options, io) {
