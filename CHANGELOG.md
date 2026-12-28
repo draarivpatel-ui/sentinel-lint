@@ -8,6 +8,10 @@ All notable changes to sentinel-lint are documented in this file. The format is 
 
 - Added a checkout-only `examples/agent-sdk` program that shows how an agent SDK can drive the read only MCP server. Its offline run uses a fake model on a temporary repository, needs no key, prints the scanner's own fix preview and writes nothing.
 
+### Changed
+
+- The messages of seven rules say more plainly what is wrong and what to do: `container/privileged-mode`, `container/remote-add`, `agent/exfiltration-instruction`, `supply-chain/git-url-dependency`, `repo/dangerous-eval`, `mcp/shell-metacharacter-arg` and `mcp/invalid-config`. Baselines and fingerprints stay as they are. A rule can keep its old text for them in the new field `fingerprintMessage` when its message changes.
+
 ## [0.18.0] - 2026-12-28
 
 ### Added
@@ -16,7 +20,6 @@ All notable changes to sentinel-lint are documented in this file. The format is 
 
 ### Changed
 
-- Seven rules show a shorter, plainer finding message that says what is wrong, what can happen and what to do in at most two short sentences, and every message keeps the name, number or section that identifies the finding: `container/privileged-mode`, `container/remote-add`, `agent/exfiltration-instruction`, `supply-chain/git-url-dependency`, `repo/dangerous-eval`, `mcp/shell-metacharacter-arg` and `mcp/invalid-config`. The old message text is kept in a `fingerprintMessage` field that only fingerprints and baselines read, so baselines written by 0.17.0 still know these findings. `mcp/invalid-config` keeps the parser's reason with line and column in the message itself.
 - `repo/dangerous-eval` and `repo/dangerous-html-sink` report a call in a test, a fixture or a benchmark as a warning, no longer as an error, when the file writes the whole value itself, as in `eval("1 + 1")`. In a plain `<script>` block on an HTML test page, writing only quoted strings with `document.write(["a", "b"].join(""))` also gets a warning, unless a `<` or `>` stands before it in the block or the page holds `<svg>`, `<math>`, `<frameset>` or a broken comment. A note says why. Parameters, imports and unknown call results stay errors. In the GitHub Action, whose default is `fail-on: high`, these findings no longer fail the build. On the command line the default `--fail-on warning` still fails for them, `--fail-on error` does not. `"lowerTestFindings": false` in the configuration turns this off, and [the documentation](docs/configuration.md#findings-in-tests) has the list of names. Baselines and fingerprints stay valid.
 - `repo/hardcoded-token` no longer reports tokens that only count up or down or repeat a character, tokens of Slack, Anthropic and fine-grained ones of GitHub that are only words, closed private key blocks without a key in them, and a few examples that services print in their documentation. Nothing else changes for tokens, in tests either.
 - `repo/dangerous-eval` no longer reports a function that is declared with the name `eval`, and calls without an argument.
