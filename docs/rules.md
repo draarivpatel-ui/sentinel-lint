@@ -108,6 +108,10 @@ it in the configuration, also when it is the default:
 
 ## actions/script-injection
 
+This workflow places a value written by an outside contributor directly into a
+shell script, where the shell runs it as a command. Put the value in an env:
+variable and reference it as "$NAME" instead.
+
 - Severity: critical, or warning for [inputs that only the project sets](#who-can-write-an-input)
 - CWE: CWE-94
 - Files: `.github/workflows/*.yml`, `.github/workflows/*.yaml`, `action.yml` and `action.yaml` in any folder
@@ -199,6 +203,11 @@ expression that can only be fixed text, true or false is not reported here
 either.
 
 ## actions/expression-dataflow
+
+This step stores an untrusted value in an environment variable and then uses
+it unsafely in the shell script, turning data back into code. Use the variable
+only as a double-quoted data argument, never as a command or inside eval,
+source, or shell -c.
 
 - Severity: error, or warning for [inputs that only the project sets](#who-can-write-an-input)
 - CWE: CWE-94
@@ -408,6 +417,9 @@ one is present, and up to four unsafe shell uses. Additional uses are omitted
 by the evidence cap and counted in the finding message.
 
 ## actions/unpinned-action
+
+This workflow references a third-party action by a tag or branch that the
+action owner can move at any time. Pin it to a full 40-character commit SHA.
 
 - Severity: warning
 - CWE: CWE-1357
@@ -672,6 +684,10 @@ pipe. A `Never` protects its own sentence, not a later command on the line.
 
 ## agent/exfiltration-instruction
 
+This file instructs an AI agent to send credentials, environment files or SSH
+keys to a remote server. Remove the command and rotate every credential the
+agent could access.
+
 - Severity: critical
 - CWE: CWE-200
 - OWASP: LLM01:2023 Prompt Injection
@@ -697,6 +713,11 @@ Protective warnings that tell the reader never to run the command are ignored.
 
 ## agent/t3-code-auto-run-remote-script
 
+This t3.json file configures T3 Code to download and run a script from the
+internet by itself, for each new worktree or settled thread. Remove the
+runOnWorktreeCreate or runOnSettle flag, or change the command so it does not
+pipe downloads into a shell.
+
 - Severity: error
 - CWE: CWE-494
 - OWASP: A08:2021-Software and Data Integrity Failures
@@ -720,6 +741,10 @@ is the same remote-shell reader that the Dockerfile and agent instruction
 rules use.
 
 ## container/missing-non-root-user
+
+The final stage of this Dockerfile has no USER instruction, so the container
+process runs as root. Add a USER instruction with a dedicated non-root user to
+the final stage.
 
 - Severity: warning
 - CWE: CWE-250
@@ -788,6 +813,11 @@ switches back; only the runtime image is reported.
 
 ## container/curl-pipe-shell
 
+This Dockerfile downloads content from the internet and pipes it directly into
+a shell at build time, running whatever the host returns that day. Download a
+pinned artifact, verify its checksum or signature, and execute a reviewed
+local file instead.
+
 - Severity: critical
 - CWE: CWE-494
 - OWASP: A08:2021-Software and Data Integrity Failures
@@ -849,6 +879,19 @@ reference, and findings are capped at 100 per file.
 
 ## container/remote-add
 
+Use COPY for local files. For a remote artifact, download a pinned version and
+verify its checksum before adding it.
+
+Before:
+```dockerfile
+ADD https://example.com/installer.sh /tmp/installer.sh
+```
+
+After:
+```dockerfile
+ADD --checksum=sha256:abc123... https://example.com/installer.sh /tmp/i.sh
+```
+
 - Severity: warning
 - CWE: CWE-494
 - OWASP: A08:2021-Software and Data Integrity Failures
@@ -860,6 +903,10 @@ the expectations reviewers have for ordinary `COPY` instructions. A checksummed
 remote artifact is accepted because its integrity is pinned.
 
 ## container/secret-in-layer
+
+This Dockerfile writes a secret into the image, where anyone who pulls the
+image can read it from the layer history or metadata. Pass the secret with RUN
+--mount=type=secret, or write and delete it in the same RUN instruction.
 
 - Severity: error
 - CWE: CWE-538
@@ -909,6 +956,24 @@ limit. Reaching either limit makes the scan incomplete. A stage that is built
 on its own with `--target` is treated as a build stage.
 
 ## container/privileged-mode
+
+Remove privileged: true and grant only the specific capability or device the
+service needs.
+
+Before:
+```yaml
+services:
+  app:
+    privileged: true
+```
+
+After:
+```yaml
+services:
+  app:
+    cap_add:
+      - NET_BIND_SERVICE
+```
 
 - Severity: critical
 - CWE: CWE-250
@@ -1284,6 +1349,10 @@ can still reach it.
 
 ## k8s/unsafe-sysctls
 
+This pod sets a kernel parameter outside the Kubernetes safe sysctl set, which
+can affect node stability or weaken isolation between pods. Remove it or use
+only names from the documented safe list.
+
 - Severity: error
 - CWE: CWE-250
 - Files: `*.yaml` and `*.yml` under a `k8s/`, `manifests/`, `deploy/` or `charts/` directory
@@ -1440,6 +1509,11 @@ the `image` key, or at the `name` key inside an image mapping.
 
 ## mcp/cross-server-toxic-flow
 
+This MCP configuration combines a server that fetches external content with
+privileged servers that can write files or run commands, without a verified
+read-only or sandbox setting between them. Isolate the servers, or make the
+privileged ones read-only or sandboxed.
+
 - Severity: error
 - CWE: CWE-668
 - Files: MCP manifests
@@ -1520,6 +1594,10 @@ Pin `@scope/server@1.4.2` and update deliberately.
 
 ## mcp/shell-metacharacter-arg
 
+This MCP server command or argument contains shell syntax such as ;, &&, | or
+$( ). If a shell processes this value, tool input can become a command. Pass
+arguments as a literal array without shell metacharacters.
+
 - Severity: error
 - CWE: CWE-78
 - Files: MCP manifests
@@ -1562,6 +1640,9 @@ boundary; launch the target executable or interpreter directly instead.
 
 ## mcp/invalid-config
 
+This MCP manifest is not valid JSON. Fix the syntax error so that MCP clients
+and scanners read the file the same way.
+
 - Severity: warning
 - Files: MCP manifests
 
@@ -1570,6 +1651,10 @@ are accepted. The failure mode this prevents is subtle: a client and a scanner
 can disagree about a file, and the scanner silently reports nothing.
 
 ## chain/ci-to-agent-escalation
+
+This repository combines a privileged CI workflow with risky agent
+instructions or MCP configuration, forming one automation trust boundary.
+Reduce the workflow permissions and remove the risky agent or MCP settings.
 
 - Severity: critical
 - CWE: CWE-829
@@ -1652,6 +1737,19 @@ The patterns match synthetic formats only. No real credential is embedded in
 this repository or its tests.
 
 ## repo/dangerous-eval
+
+Replace eval() or new Function() with a parser such as JSON.parse, a schema
+validator, or a fixed lookup table.
+
+Before:
+```js
+const result = eval(userInput);
+```
+
+After:
+```js
+const result = JSON.parse(userInput);
+```
 
 - Severity: error
 - CWE: CWE-95
@@ -1753,6 +1851,10 @@ because GitHub and reporters look for the file. Without a policy, reporters ofte
 in a public issue before a fix exists.
 
 ## repo/committed-dotenv
+
+This repository contains a dotenv file with real values that may include
+credentials or API keys. Remove the file, use placeholder values in a
+template, and rotate any exposed credentials.
 
 - Severity: warning
 - CWE: CWE-538
@@ -2122,6 +2224,11 @@ evaluation with a reviewed script checked into the repository.
 
 ## supply-chain/git-url-dependency
 
+This package.json entry installs code from a git repository, a URL or a local
+path instead of the npm registry, so the code can change without the version
+changing. Pin it to an exact registry version backed by a lockfile, or to a
+full 40-character commit hash if you must use git.
+
 Severity: `warning` | CWE: CWE-1357 | OWASP: A08:2021-Software and Data Integrity Failures | Applies to: `**/package.json`
 
 Flags entries in `dependencies`, `devDependencies`, `optionalDependencies` and
@@ -2239,6 +2346,10 @@ URLs, which may contain credentials. Findings are capped at 100 per file.
 
 ## supply-chain/pip-trusted-host
 
+This pip configuration tells pip to skip certificate verification for a
+package host, allowing an attacker on the network to replace packages. Remove
+trusted-host and use HTTPS with a valid certificate.
+
 - Severity: `error`
 - CWE: CWE-295
 - Files: `**/requirements*.txt`, `**/constraints*.txt`, `**/pip.conf`, `**/pip.ini`
@@ -2350,11 +2461,13 @@ resource "aws_rds_cluster" "example" {
 }
 ```
 
-Set `storage_encrypted = true`. An existing instance has to be restored from an
-encrypted copy of its snapshot. The string `"false"` counts too, because
-Terraform reads it as `false`. Comments, strings and heredoc text are skipped.
-Only direct attributes of the resource are checked, and variables are not
-resolved. Findings are capped at 100 per file.
+Set `storage_encrypted = true`. Leaving out `storage_encrypted` means encryption
+is off by default in AWS, and this rule does not report that. Changing it on an
+existing instance creates the instance anew. An existing instance has to be
+restored from an encrypted copy of its snapshot. The string `"false"` counts too,
+because Terraform reads it as `false`. Comments, strings and heredoc text are
+skipped. Only direct attributes of the resource are checked, and variables are
+not resolved. Findings are capped at 100 per file.
 
 ## terraform/docdb-unencrypted-cluster
 
@@ -2565,6 +2678,10 @@ non-`ENCRYPT_DECRYPT` `key_usage`, keys with `custom_key_store_id` set, or keys
 where these attributes are configured by a variable or non-literal value.
 
 ## terraform/open-security-group-ingress
+
+This Terraform security group opens SSH, RDP or all ports to the entire
+internet. Restrict the CIDR blocks to trusted networks and narrow the port
+range to the ports you need.
 
 Severity: `critical` | CWE: CWE-284 | Applies to: `**/*.tf`
 

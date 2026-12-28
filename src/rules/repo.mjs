@@ -1134,7 +1134,7 @@ function isDotenvPlaceholder(value) {
 }
 
 // Names whose value may be a secret, whatever it looks like. Too many names here only keep a finding.
-const DOTENV_SECRET_NAME_RE = /token|secret|pass|pw|psw|psk|key|cred|auth|bearer|salt|seed|pepper|mnemonic|phrase|wallet|recovery|words|priv|cert|cookie|session|sign|hash|dsn|hook|ntfy|licen[cs]e|login|jwt|crypt|cipher|senha|contrase|clave|chave|kennwort|parol|wachtwoord|haslo|(?:^|_)(?:pin|otp|pat|mdp|sas|sid|codes?|access|conn|connection)(?:_|$)/i;
+const DOTENV_SECRET_NAME_RE = /token|secret|pass|pw|psw|psk|key|cred|auth|bearer|salt|seed|pepper|mnemonic|phrase|wallet|recovery|words|priv|cert|cookie|session|sign|hash|dsn|hook|ntfy|licen[cs]e|login|jwt|crypt|cipher|senha|contrase|clave|chave|kennwort|parol|wachtwoord|haslo|(?:^|_)(?:pin|otp|totp|pat|mdp|sas|sid|ssn|codes?|access|conn|connection)(?:_|$)/i;
 // Words, versions, numbers, paths and addresses, without a login, a query or a sign that they do not have.
 const DOTENV_SETTING_RE = /^(?:[a-z][a-z0-9+.-]{0,20}:\/\/)?[\p{L}\p{N}_.,:/ -]{1,120}$/iu;
 
@@ -1143,6 +1143,9 @@ function isHarmlessSetting(name, value) {
   if (DOTENV_SECRET_NAME_RE.test(name)) return false;
   // The default in ${NAME:-default} is written in the file too.
   const plain = value.replace(/\$\{[A-Za-z_]\w*(?::?-([^${}]*))?\}/g, (_, fallback) => fallback ?? '');
+  // SEC is short for seconds or for secret. A plain number is a time only when the rest of the name says so.
+  if (/(?:^|_)sec$/i.test(name) && !/^\d+\s*(?:s|sec|secs|seconds?|ms|m|mins?|minutes?|h|hrs?|hours?|d|days?)$/i.test(plain)
+    && !(/^\d+(?:\.\d+)?$/.test(plain) && /time|delay|interval|ttl|expir|wait|retr|cache|duration|period|(?:^|_)age|poll|refresh|window|sleep|limit|backoff|grace|keep_?alive/i.test(name))) return false;
   if (plain !== '' && (!DOTENV_SETTING_RE.test(plain) || looksRandomEncoded(plain))) return false;
   // Four words can be a pass phrase. The address of a topic of ntfy.sh is all that its messages need.
   if (/\S\s+\S+\s+\S+\s+\S/.test(plain) || /\bntfy\b/i.test(plain)) return false;

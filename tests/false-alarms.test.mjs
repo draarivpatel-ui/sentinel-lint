@@ -605,6 +605,7 @@ test('repo/committed-dotenv leaves a file with only harmless settings clean', as
     'DB_PASSWORD=\nAPI_TOKEN=',
     `PORT=3000\nGITHUB_TOKEN=ghp_1234567890${LETTERS}`,
     '# The port of the server, see https://example.com/a?b=c\nPORT=3000',
+    'TIMEOUT_SEC=30\nDELAY_SEC=3600\nCACHE_SEC=5m\nRETRY_SEC=10s',
   ], '.env'), []);
   const kept = [
     'PORT=3000\nDB_PASSWORD=postgres',
@@ -641,6 +642,17 @@ test('repo/committed-dotenv leaves a file with only harmless settings clean', as
     'PORT=3000\n# DB_PASSWORD=hunter',
     'PORT=3000\nmy.api.key=u8jzPde0',
     'PORT=3000\nJSON={"a": "b"}',
+    // Names that hold a secret whatever the value looks like.
+    'TOTP=JBSWY3DPEHPK3PXP',
+    'MY_TOTP=JBSWY3DPEHPK3PXP',
+    'OTP_SECRET=JBSWY3DPEHPK3PXP',
+    'SSN=123-45-6789',
+    'EMPLOYEE_SSN=123-45-6789',
+    'API_SEC=hunter',
+    'API_SEC=123456',
+    'APP_SEC=20240117',
+    'API_SEC=JBSWY3DPEHPK3PXP',
+    'SECRET_SEC=Winter24',
   ];
   assert.deepEqual(await reportedLines(t, DOTENV, kept, '.env'), allAs(kept, 'warning'));
   const result = await scanTree(t, { '.env': 'PORT=3000\nNAME=web\nDB_PASSWORD=hunter\n', 'b.env': '# A=1\nPORT=3000\n#DB_PASSWORD=hunter\n' });
