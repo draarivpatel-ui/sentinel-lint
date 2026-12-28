@@ -583,12 +583,14 @@ function findLayerSecrets(ctx) {
     const { variables, files } = stage;
 
     // Every secret of the finding is reported, also those past the limit of a union.
-    const report = (instruction, message, found, related) => {
+    const SECRET_LAYER_MESSAGE = 'This Dockerfile puts a secret where it stays in the image. Use RUN --mount=type=secret, or write and delete the secret in the same RUN instruction.';
+    const report = (instruction, fingerprintMessage, found, related) => {
       for (const sources of new Set(found)) for (const source of sources) source.reported = true;
       findings.push({
         line: instruction.line,
         column: instruction.column,
-        message,
+        message: SECRET_LAYER_MESSAGE,
+        fingerprintMessage,
         ...(related === undefined ? {} : { related }),
       });
     };
@@ -727,7 +729,8 @@ function findLayerSecrets(ctx) {
     findings.push({
       line: instruction.line,
       column: instruction.column,
-      message: `Build argument "${safeEvidenceLabel(name)}" looks like a secret, and docker history shows the values of build arguments. ${REMEDY}`,
+      message: 'This Dockerfile puts a secret where it stays in the image. Use RUN --mount=type=secret, or write and delete the secret in the same RUN instruction.',
+      fingerprintMessage: `Build argument "${safeEvidenceLabel(name)}" looks like a secret, and docker history shows the values of build arguments. ${REMEDY}`,
     });
   }
   if (eventLimited) {

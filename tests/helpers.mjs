@@ -112,7 +112,7 @@ export function makeFinding(partial = {}) {
     file: 'src/app.js',
     line: 3,
     column: 11,
-    message: 'eval() executes a string as code.',
+    message: 'This code calls eval(), which runs a string as code. Use JSON.parse or a lookup table instead, so user input is never run as commands.',
     ...partial,
   };
 }

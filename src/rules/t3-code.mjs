@@ -73,10 +73,12 @@ const t3CodeAutoRunRemoteScript = defineRule({
       const label = name === null ? 'an unnamed script' : `script "${safeEvidenceLabel(name, 48)}"`;
       const flag = runOnCreate !== null && isTrueLiteral(runOnCreate.value) ? 'runOnWorktreeCreate' : 'runOnSettle';
 
+      const subject = name === null ? 'This t3.json file' : `This t3.json ${label}`;
       findings.push({
         line: commandEntry.value.line,
         column: commandEntry.value.column,
-        message: `T3 Code ${label} runs by itself once it is imported (${flag} is true) and pipes downloaded content into a shell. Download a pinned artifact, verify its checksum, and run a reviewed local file instead.`,
+        message: `${subject} makes T3 Code automatically download and run code from the internet. Remove the runOnWorktreeCreate or runOnSettle flag, or change the command to not pipe downloads into a shell.`,
+        fingerprintMessage: `T3 Code ${label} runs by itself once it is imported (${flag} is true) and pipes downloaded content into a shell. Download a pinned artifact, verify its checksum, and run a reviewed local file instead.`,
       });
     }
     return findings;

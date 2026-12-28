@@ -437,6 +437,8 @@ const missingNonRootUser = defineRule({
         line: finalStage.stage.line,
         column: finalStage.stage.column,
         message:
+          'This Dockerfile final stage has no USER instruction, so the container runs as root. Add a USER with a non-root user, or add a non-root base image to trustedNonRootImages in .sentinelrc.json.',
+        fingerprintMessage:
           'The final image stage never establishes a non-root USER. Add a dedicated unprivileged USER before the image entrypoint.',
         ...(finalStage.reliable && isScratchWithFilesOnly(finalStage.stage) && !finalStage.stage.unpacksArchive ? { lesser: true, note: NO_COMMAND_NOTE } : {}),
       },
@@ -616,6 +618,8 @@ const remoteAdd = defineRule({
         line: instruction.line,
         column: instruction.column,
         message:
+          'This Dockerfile uses ADD with a URL, which downloads code at build time without verifying it. Use COPY with a local file, or add a --checksum flag to verify the download.',
+        fingerprintMessage:
           'ADD fetches a remote URL without a checksum. Pin the artifact and verify it, or copy a reviewed local file instead.',
       });
     }
@@ -716,6 +720,8 @@ const privilegedMode = defineRule({
     return composeSettings(ctx, 'privileged', (value) => value.length < 10 && YAML_TRUE_WORDS.has(value.toLowerCase())).map((position) => ({
       ...position,
       message:
+        'This Compose service runs in privileged mode, giving it access to all host devices. Remove privileged: true and add only the specific capabilities the service needs.',
+      fingerprintMessage:
         'This Compose service sets privileged: true. Remove it or replace it with the smallest specific capability the workload requires.',
     }));
   },

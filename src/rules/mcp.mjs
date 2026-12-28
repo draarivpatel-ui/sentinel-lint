@@ -230,7 +230,8 @@ const shellMetacharacters = defineRule({
           findings.push({
             line: commandEntry.value.line,
             column: commandEntry.value.column,
-            message: `MCP server "${serverName(server)}" command contains ${labels.join(', ')}; command strings must not be assembled from manifest data.`,
+            message: `This MCP server command contains shell metacharacters (${labels.join(', ')}). If a shell processes it, tool input could become a command; pass the command as a literal array without shell metacharacters.`,
+            fingerprintMessage: `MCP server "${serverName(server)}" command contains ${labels.join(', ')}; command strings must not be assembled from manifest data.`,
           });
         }
       }
@@ -243,7 +244,8 @@ const shellMetacharacters = defineRule({
         findings.push({
           line: arg.node.line,
           column: arg.node.column,
-          message: `MCP server "${serverName(server)}" argument ${arg.index + 1} contains ${labels.join(', ')}. A shell would interpret that data as syntax.`,
+          message: `This MCP server argument contains shell metacharacters (${labels.join(', ')}). If a shell processes it, tool input could become a command; pass arguments as a literal array without shell metacharacters.`,
+          fingerprintMessage: `MCP server "${serverName(server)}" argument ${arg.index + 1} contains ${labels.join(', ')}. A shell would interpret that data as syntax.`,
         });
       }
     }
@@ -479,7 +481,9 @@ const invalidConfig = defineRule({
       {
         line: parsed.error.line ?? 1,
         column: parsed.error.column ?? 1,
-        message: `MCP configuration is not valid JSON: ${parsed.error.message}.`,
+        message: 'This MCP manifest is not valid JSON. Fix the JSON syntax error so that MCP clients and scanners can read the file correctly.',
+        note: parsed.error.message,
+        fingerprintMessage: `MCP configuration is not valid JSON: ${parsed.error.message}.`,
       },
     ];
   },

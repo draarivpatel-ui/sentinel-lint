@@ -60,6 +60,8 @@ export interface Finding {
   message: string;
   /** What decided the severity of this finding, for a rule that has two. */
   note?: string;
+  /** Old message text for fingerprint and baseline stability. Not shown in any report. */
+  fingerprintMessage?: string;
   /** True for the lower severity of a rule. Only a baseline looks at it, no report shows it. */
   lesser?: boolean;
   endLine?: number;
@@ -86,6 +88,8 @@ export interface PartialFinding {
   message?: string;
   /** Shown below the message. It is not part of the fingerprint. */
   note?: string;
+  /** Old message text kept for fingerprint and baseline stability when the display message changes. Not shown in any report. */
+  fingerprintMessage?: string;
   /** Report this finding with the `lesserSeverity` of its rule. */
   lesser?: boolean;
   related?: FindingRelatedLocation[];

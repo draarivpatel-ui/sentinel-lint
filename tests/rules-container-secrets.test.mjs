@@ -36,7 +36,7 @@ test('container/secret-in-layer reports the RUN that writes a secret a later RUN
   assert.deepEqual(found.map((finding) => [finding.line, finding.column]), [[3, 1]]);
   assert.equal(found[0].severity, 'error');
   assert.equal(found[0].cwe, 'CWE-538');
-  assert.match(found[0].message, /secret "NPM_TOKEN" to \/\.npmrc/);
+  assert.match(found[0].fingerprintMessage, /secret "NPM_TOKEN" to \/\.npmrc/);
 });
 
 test('container/secret-in-layer accepts a file written and removed in the same RUN of a build stage', async (t) => {
@@ -55,7 +55,7 @@ test('container/secret-in-layer accepts a file written and removed in the same R
 test('container/secret-in-layer reports a secret ARG in the final stage once', async (t) => {
   const found = await findings(t, ['FROM node:22', 'ARG NODE_ENV=production NPM_TOKEN', 'ARG NPM_TOKEN', 'RUN npm ci']);
   assert.deepEqual(found.map((finding) => finding.line), [2]);
-  assert.match(found[0].message, /Build argument "NPM_TOKEN"/);
+  assert.match(found[0].fingerprintMessage, /Build argument "NPM_TOKEN"/);
   // The same RUN removes the file, but the argument is still in the history.
   assert.deepEqual(await inFinalStage(t, 'RUN echo "$NPM_TOKEN" > .npmrc && npm ci && rm .npmrc'), [2]);
 });
@@ -64,8 +64,8 @@ test('container/secret-in-layer reports ENV with a literal secret or a secret AR
   const value = ['hunter', '2', 'hunter'].join('');
   const found = await findings(t, ['FROM node:22', `ENV PORT=80 DB_PASSWORD="${value}"`]);
   assert.deepEqual(found.map((finding) => finding.line), [2]);
-  assert.match(found[0].message, /"DB_PASSWORD"/);
-  assert.ok(!found[0].message.includes(value));
+  assert.match(found[0].fingerprintMessage, /"DB_PASSWORD"/);
+  assert.ok(!found[0].fingerprintMessage.includes(value));
   assert.deepEqual(await linesOf(t, ['FROM node:22', `ENV DB_PASSWORD ${value}`]), [2]);
   assert.deepEqual(await inFinalStage(t, 'ENV NODE_AUTH=${NPM_TOKEN}'), [3]);
   assert.deepEqual(await inFinalStage(t, 'ENV REGISTRY=//npm/:$NPM_TOKEN', 'RUN npm ci'), [3]);
@@ -119,7 +119,7 @@ test('container/secret-in-layer follows COPY --from and links to the write', asy
     'COPY --chown=1:1 --from=files ["/out", "/srv"]',
   ]);
   assert.deepEqual(found.map((finding) => finding.line), [8]);
-  assert.match(found[0].message, /brings \/out\/\.npmrc into the image/);
+  assert.match(found[0].fingerprintMessage, /brings \/out\/\.npmrc into the image/);
   assert.deepEqual(found[0].related.map((entry) => [entry.file, entry.line]), [['Dockerfile', 4]]);
 
   const write = 'RUN echo "$NPM_TOKEN" > .npmrc';
@@ -133,8 +133,8 @@ test('container/secret-in-layer keeps secret values out of the paths it prints',
   const value = ['hunter', '2', 'xyz'].join('');
   const messages = async (...lines) => {
     const found = await findings(t, lines);
-    for (const { message } of found) assert.ok(!message.includes(value), message);
-    return found.map(({ message }) => message).join('\n');
+    for (const { fingerprintMessage } of found) assert.ok(!fingerprintMessage.includes(value), fingerprintMessage);
+    return found.map(({ fingerprintMessage }) => fingerprintMessage).join('\n');
   };
   assert.match(
     await messages('FROM node', `ENV DB_PASSWORD=${value}`, 'RUN echo "$DB_PASSWORD" > /tmp/$DB_PASSWORD'),
@@ -301,8 +301,8 @@ test('container/secret-in-layer marks long operand paths incomplete instead of e
   assert.equal(result.complete, false);
   assert.ok(result.incomplete.some((entry) => entry.code === 'container-secret-work-limit'));
   const found = byRule(result, RULE);
-  assert.ok(found.some((finding) => finding.message.startsWith('RUN writes the secret')), found.map((finding) => finding.message).join('\n'));
-  assert.ok(!found.some((finding) => finding.message.startsWith('Build argument')));
+  assert.ok(found.some((finding) => finding.fingerprintMessage?.startsWith('RUN writes the secret')), found.map((finding) => finding.message).join('\n'));
+  assert.ok(!found.some((finding) => finding.fingerprintMessage?.startsWith('Build argument')));
 });
 
 test('container/secret-in-layer caps the events of one RUN and marks the scan incomplete', async (t) => {
@@ -332,7 +332,7 @@ test('container/secret-in-layer keeps inherited build arguments through repeated
   const result = await scanTree(t, { Dockerfile: text });
   assert.equal(result.complete, true);
   const found = byRule(result, RULE);
-  assert.deepEqual(found.map((finding) => [finding.line, finding.message.startsWith('RUN writes the secret')]), [[5504, true]]);
+  assert.deepEqual(found.map((finding) => [finding.line, finding.fingerprintMessage?.startsWith('RUN writes the secret')]), [[5504, true]]);
 });
 
 test('container/secret-in-layer marks copy comparison work incomplete', async (t) => {

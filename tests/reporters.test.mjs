@@ -100,11 +100,11 @@ test('invalid MCP config fingerprints ignore only the parse position', async (t)
   const before = first.findings.find((finding) => finding.ruleId === 'mcp/invalid-config');
   const after = moved.findings.find((finding) => finding.ruleId === 'mcp/invalid-config');
   assert.ok(before !== undefined && after !== undefined);
-  assert.notEqual(before.message, after.message);
+  assert.notEqual(before.note, after.note);
   assert.equal(fingerprintFor(before), fingerprintFor(after));
   assert.notEqual(
     fingerprintFor(before),
-    fingerprintFor({ ...after, message: 'MCP configuration is not valid JSON: different at line 9, column 2.' }),
+    fingerprintFor({ ...after, fingerprintMessage: 'MCP configuration is not valid JSON: a different error.' }),
   );
 
   const beforeResult = toSarif(first).runs[0].results.find((result) => result.ruleId === 'mcp/invalid-config');
@@ -170,7 +170,7 @@ test('the terminal reporter shows position, severity, rule and message', () => {
   assert.match(text, /3:11/);
   assert.match(text, /ERROR/);
   assert.match(text, /repo\/dangerous-eval/);
-  assert.match(text, /eval\(\) executes a string as code/);
+  assert.match(text, /This code calls eval\(\), which runs a string as code/);
 });
 
 test('the terminal reporter groups findings under one file header', () => {

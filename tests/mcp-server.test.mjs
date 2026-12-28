@@ -570,7 +570,7 @@ test('odd file names survive changedOnly', async (t) => {
   const odd = process.platform === 'win32' ? 'src/odd name.js' : 'src/odd\nname`x.js';
   await writeFile(path.join(root, ...odd.split('/')), 'eval(input);\n');
   const session = await mcpSession(root, [modernCall(1, 'scan', { changedOnly: true })]);
-  assert.match(session.messages[0].result.content[0].text, /eval\(\) executes/);
+  assert.match(session.messages[0].result.content[0].text, /This code calls eval\(\), which runs a string as code/);
 });
 
 test('pipelined requests are answered in order, one at a time', async (t) => {

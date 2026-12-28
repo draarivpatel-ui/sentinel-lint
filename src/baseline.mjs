@@ -42,13 +42,12 @@ function compareEntries(left, right) {
 /**
  * The finding fingerprint, with a mark when the finding has the lower severity
  * of its rule, because who accepted that has not accepted the higher one.
- * Invalid MCP messages are normalized here as well as in fingerprintFor, so
- * baseline entries written by older versions keep the same hash.
+ * fingerprintFor reads finding.fingerprintMessage when a rule has changed its
+ * display text, so baseline entries written by older versions keep the same hash.
  */
 function baselineFingerprint(finding, isLesser = finding.lesser === true) {
   if (isLesser) return createHash('sha256').update(`${baselineFingerprint(finding, false)} lesser`).digest('hex').slice(0, 32);
-  if (finding.ruleId !== 'mcp/invalid-config') return fingerprintFor(finding);
-  return fingerprintFor({ ...finding, message: finding.message.replace(/ at line \d+, column \d+\.$/, '.') });
+  return fingerprintFor(finding);
 }
 
 /**

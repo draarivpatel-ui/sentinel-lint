@@ -440,6 +440,11 @@ export async function scan(options = {}) {
     };
 
     if (typeof partial.note === 'string' && partial.note.trim() !== '') finding.note = singleLine(partial.note).trim();
+    // Kept off every report. Fingerprints and baselines use the old message text
+    // so that a baseline written by an earlier version still knows the finding.
+    if (typeof partial.fingerprintMessage === 'string' && partial.fingerprintMessage.trim() !== '') {
+      finding.fingerprintMessage = partial.fingerprintMessage.trim();
+    }
     // Kept off every report. A baseline has to tell the two severities apart.
     if (partial.lesser === true && rule.lesserSeverity !== undefined) finding.lesser = true;
     if (related.length > 0) {
