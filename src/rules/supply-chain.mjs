@@ -204,7 +204,7 @@ export const gitUrlDependencyRule = defineRule({
         findings.push({
           line: entry.value.line,
           column: entry.value.column,
-          message: `This package.json entry "${depName}" uses a ${sourceKind} instead of the npm registry. Pin it to an exact registry version, or to a full 40-character commit hash if you must use git.`,
+          message: `Dependency "${depName}" in ${section} uses a ${sourceKind} instead of a pinned registry version. Pin it to an exact registry version.`,
           fingerprintMessage: `Dependency "${depName}" in ${section} uses a ${sourceKind} instead of a pinned registry version.`,
         });
       }

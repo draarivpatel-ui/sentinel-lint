@@ -218,7 +218,7 @@ test('a broken MCP manifest still matches after lines move', async (t) => {
   await put(root, '.mcp.json', '\n\n{ "mcpServers": nope }\n');
   const { report } = await checkJson(root);
   assert.equal(report.findings[0].ruleId, 'mcp/invalid-config');
-  assert.match(report.findings[0].note, /at line 3/);
+  assert.match(report.findings[0].message, /at line 3/);
   assert.equal(report.findings[0].baselineState, 'unchanged');
 });
 

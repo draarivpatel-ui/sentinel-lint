@@ -248,6 +248,8 @@ test('agent/exfiltration-instruction flags posting a GitHub token reference', as
   const found = findings(result, 'agent/exfiltration-instruction');
   assert.equal(found.length, 1);
   assert.equal(found[0].severity, 'critical');
+  assert.match(found[0].message, /upload credentials or keys to a remote server/);
+  assert.match(found[0].message, /rotate/);
 });
 
 test('agent/exfiltration-instruction flags an environment file upload', async (t) => {

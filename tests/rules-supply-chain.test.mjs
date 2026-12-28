@@ -128,15 +128,19 @@ test('supply-chain/git-url-dependency flags git URLs, HTTP tarballs, file paths,
   assert.equal(findings[0].line, 4);
   assert.equal(findings[0].column, 17);
   assert.match(findings[0].message, /from-git/);
+  assert.match(findings[0].message, /Dependency "from-git" in dependencies uses a git URL/);
   assert.match(findings[2].message, /from-http/);
   assert.match(findings[4].message, /from-shorthand/);
   assert.match(findings[5].message, /from-scp-ssh.*git URL/);
   assert.match(findings[6].message, /from-ssh-url.*git URL/);
   assert.match(findings[7].message, /from-gist.*repository shorthand/);
   assert.match(findings[8].message, /local-lib/);
+  assert.match(findings[8].message, /Dependency "local-lib" in devDependencies uses a local file path/);
   assert.match(findings[9].message, /relative-lib.*local file path/);
   assert.match(findings[10].message, /opt-shorthand/);
+  assert.match(findings[10].message, /in optionalDependencies /);
   assert.match(findings[11].message, /peer-git/);
+  assert.match(findings[11].message, /in peerDependencies /);
 });
 
 test('supply-chain/git-url-dependency ignores semver ranges and workspace protocol', async (t) => {

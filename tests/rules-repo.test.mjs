@@ -169,6 +169,16 @@ test('repo/dangerous-eval flags new Function', async (t) => {
   const findings = byRule(result, 'repo/dangerous-eval');
   assert.equal(findings.length, 1);
   assert.match(findings[0].message, /new Function\(\)/);
+  assert.match(findings[0].message, /This code calls new Function\(\), which runs a string as code\. Replace it with a parser or a lookup table\./);
+});
+
+test('repo/dangerous-eval names the sink and the remedy in the message', async (t) => {
+  const result = await scanTree(t, { 'src/app.js': 'eval(input);\n' });
+  const findings = byRule(result, 'repo/dangerous-eval');
+  assert.equal(findings.length, 1);
+  assert.match(findings[0].message, /This code calls eval\(\), which runs a string as code\./);
+  assert.match(findings[0].message, /a parser or a lookup table/);
+  assert.doesNotMatch(findings[0].message, /JSON\.parse|user input/);
 });
 
 test('repo/dangerous-html-sink flags innerHTML assignment', async (t) => {

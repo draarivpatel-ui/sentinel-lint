@@ -512,6 +512,8 @@ test('container/remote-add flags an HTTP URL', async (t) => {
   const found = byRule(result, 'container/remote-add');
   assert.equal(found.length, 1);
   assert.equal(found[0].severity, 'warning');
+  assert.match(found[0].message, /ADD with a URL, which downloads a file at build time without verifying it/);
+  assert.match(found[0].message, /--checksum/);
 });
 
 test('container/remote-add flags an HTTPS URL', async (t) => {
@@ -556,6 +558,8 @@ test('container/privileged-mode flags privileged true', async (t) => {
   const found = byRule(result, 'container/privileged-mode');
   assert.equal(found.length, 1);
   assert.equal(found[0].severity, 'critical');
+  assert.match(found[0].message, /runs in privileged mode, giving it access to all host devices/);
+  assert.match(found[0].message, /privileged: true/);
 });
 
 test('container/privileged-mode flags quoted or capitalized true values', async (t) => {

@@ -254,6 +254,28 @@ test('mcp/shell-metacharacter-arg allows plain arguments', async (t) => {
   assert.equal(byRule(result, 'mcp/shell-metacharacter-arg').length, 0);
 });
 
+test('mcp/shell-metacharacter-arg names the server in the command message', async (t) => {
+  const result = await scanTree(
+    t,
+    manifest(`      "command": "node; rm -rf workspace",
+      "args": ["server.js"]`),
+  );
+  const findings = byRule(result, 'mcp/shell-metacharacter-arg');
+  assert.equal(findings.length, 1);
+  assert.match(findings[0].message, /The command of MCP server "github" contains shell metacharacters/);
+});
+
+test('mcp/shell-metacharacter-arg names the server and the argument number in the message', async (t) => {
+  const result = await scanTree(
+    t,
+    manifest(`      "command": "node",
+      "args": ["server.js", "value; rm -rf workspace"]`),
+  );
+  const findings = byRule(result, 'mcp/shell-metacharacter-arg');
+  assert.equal(findings.length, 1);
+  assert.match(findings[0].message, /Argument 2 of MCP server "github" contains shell metacharacters/);
+});
+
 test('mcp/broad-filesystem-root flags the filesystem root', async (t) => {
   const result = await scanTree(
     t,
@@ -329,6 +351,7 @@ test('mcp/invalid-config flags a truncated manifest', async (t) => {
   const findings = byRule(result, 'mcp/invalid-config');
   assert.equal(findings.length, 1);
   assert.match(findings[0].message, /not valid JSON/);
+  assert.match(findings[0].message, /not valid JSON: expected a double quoted object key at line 2, column 1\./);
 });
 
 test('mcp/invalid-config accepts JSONC manifests', async (t) => {

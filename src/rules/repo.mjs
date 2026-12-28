@@ -357,7 +357,7 @@ const dangerousEval = defineRule({
           findings.push({
             line,
             column,
-            message: `This code calls ${sink.name}, which runs a string as code. Use JSON.parse or a lookup table instead, so user input is never run as commands.`,
+            message: `This code calls ${sink.name}, which runs a string as code. Replace it with a parser or a lookup table.`,
             fingerprintMessage: `${sink.name} executes a string as code. Replace it with a parser or a fixed dispatch table.`,
             ...inTest((isFixedName) => hasFixedArguments(getText(), end, getCode, isFixedName)),
           });

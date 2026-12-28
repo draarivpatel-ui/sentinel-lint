@@ -100,7 +100,7 @@ test('invalid MCP config fingerprints ignore only the parse position', async (t)
   const before = first.findings.find((finding) => finding.ruleId === 'mcp/invalid-config');
   const after = moved.findings.find((finding) => finding.ruleId === 'mcp/invalid-config');
   assert.ok(before !== undefined && after !== undefined);
-  assert.notEqual(before.note, after.note);
+  assert.notEqual(before.message, after.message);
   assert.equal(fingerprintFor(before), fingerprintFor(after));
   assert.notEqual(
     fingerprintFor(before),

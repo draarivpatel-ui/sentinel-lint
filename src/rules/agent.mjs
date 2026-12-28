@@ -732,7 +732,7 @@ const exfiltrationInstruction = defineRule({
       findings.push({
         ...instructionPosition(entry, index),
         message:
-          'This file tells an AI agent to upload credentials or keys to a remote server. Remove the instruction or rewrite it so no secrets are sent.',
+          'This file tells an AI agent to upload credentials or keys to a remote server. Remove the instruction and rotate any credential it already sent.',
         fingerprintMessage:
           'Agent instructions upload a credential reference, environment file or SSH key with curl or wget. Remove the command and rotate the exposed credential material.',
       });
