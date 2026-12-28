@@ -25,6 +25,7 @@ All notable changes to sentinel-lint are documented in this file. The format is 
 - `mcp/unpinned-npx-package` requires an exact version for registry packages. Version ranges, partial versions, tags that can move and a variable such as `@${VERSION}` or `@${env:VERSION}` are reported; local paths and URL dependencies keep their existing behavior.
 - `mcp/insecure-remote-url` treats the whole IPv4 loopback range and IPv4-mapped IPv6 loopback addresses as local. `0.0.0.0` remains exempt.
 - A configuration file that exists but cannot be inspected now stops an automatically configured scan with exit code 2 instead of silently using defaults.
+- YAML files are read closer to the standard. An anchor counts only in its own document, and a block at the end of a file keeps its last line break. Text on the same line after an end marker (`...`) is reported as invalid and still checked; before, it was skipped without a word.
 - SARIF fingerprints for `mcp/invalid-config` stay the same when the same invalid JSON moves to another line.
 
 ## [0.17.0] - 2026-12-27
