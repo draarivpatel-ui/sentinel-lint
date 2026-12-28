@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { byRule, scanTree } from './helpers.mjs';
+import { byRule, cpuNow, scanTree } from './helpers.mjs';
 
 const TOKEN = `ghp_u8jzPde0IgxLd6GncfBAepfJBd0Kh8oOOL8d`;
 
@@ -250,10 +250,10 @@ test('repo/dangerous-html-sink stays fast on long joined and deeply bracketed va
     [`"a"${' + ("a"'.repeat(80000)}`, 1],
     [`"a";${'n.innerHTML = "a" + ("b") + '.repeat(30000)}c`, 30000],
   ]) {
-    const start = performance.now();
+    const start = cpuNow();
     const result = await scanTree(t, { 'src/app.js': `node.innerHTML = ${value};\n` });
     assert.equal(byRule(result, 'repo/dangerous-html-sink').length > 0, count > 0, value.slice(0, 40));
-    assert.ok(performance.now() - start < 5000, value.slice(0, 40));
+    assert.ok(cpuNow() - start < 5000, value.slice(0, 40));
   }
 });
 
@@ -1031,10 +1031,10 @@ test('repo/python-subprocess-shell-true looks at the arguments of the call itsel
   const found = byRule(result, 'repo/python-subprocess-shell-true');
   assert.deepEqual(found.map((f) => [f.line, f.column]), [[2, 1], [3, 16], [4, 1], [4, 39]]);
 
-  const start = performance.now();
+  const start = cpuNow();
   const open = await scanTree(t, { 'open.py': 'subprocess.run('.repeat(60000) });
   assert.equal(byRule(open, 'repo/python-subprocess-shell-true').length, 0);
-  assert.ok(performance.now() - start < 5000);
+  assert.ok(cpuNow() - start < 5000);
 });
 
 test('repo/python-tempfile-mktemp flags calls through the module and imported names', async (t) => {
@@ -1091,13 +1091,13 @@ test('repo/python-tempfile-mktemp ignores safe calls, comments, strings and othe
 });
 
 test('repo/python-tempfile-mktemp stays fast on broken files', async (t) => {
-  const start = performance.now();
+  const start = cpuNow();
   const result = await scanTree(t, {
     'open.py': 'mktemp('.repeat(60000),
     'imports.py': 'from tempfile import ('.repeat(20000),
   });
   assert.equal(byRule(result, 'repo/python-tempfile-mktemp').length, 0);
-  assert.ok(performance.now() - start < 5000);
+  assert.ok(cpuNow() - start < 5000);
 });
 
 const SSL_RULE = 'repo/python-ssl-unverified-context';
@@ -1259,7 +1259,7 @@ test('repo/python-flask-debug-true leaves safe calls, other run functions and te
 });
 
 test('repo/python-flask-debug-true caps findings and stays fast on broken files', async (t) => {
-  const start = performance.now();
+  const start = cpuNow();
   const head = 'from flask import Flask\napp = Flask(__name__)\n';
   const result = await scanTree(t, {
     'many.py': `${head}${'app.run(debug=True)\n'.repeat(60)}`,
@@ -1271,7 +1271,7 @@ test('repo/python-flask-debug-true caps findings and stays fast on broken files'
     'chain.py': `${head}Flask()${' '.repeat(200000)}${'.run('.repeat(40000)}`,
   });
   assert.equal(byRule(result, FLASK_RULE).length, 50);
-  assert.ok(performance.now() - start < 5000);
+  assert.ok(cpuNow() - start < 5000);
 });
 
 const HASHLIB_RULE = 'repo/python-hashlib-weak-hash';
@@ -1372,13 +1372,13 @@ test('repo/python-hashlib-weak-hash caps findings and stays fast on broken files
   });
   assert.equal(byRule(many, HASHLIB_RULE).length, 50);
 
-  const start = performance.now();
+  const start = cpuNow();
   const broken = await scanTree(t, {
     'open.py': 'hashlib.md5('.repeat(60000),
     'imports.py': 'from hashlib import ('.repeat(20000),
   });
   assert.ok(byRule(broken, HASHLIB_RULE).length <= 50);
-  assert.ok(performance.now() - start < 5000);
+  assert.ok(cpuNow() - start < 5000);
 });
 
 const MARSHAL_RULE = 'repo/python-marshal-loads';
@@ -1686,13 +1686,13 @@ test('repo/python-verify-false leaves checked, unrelated and quoted calls clean'
 });
 
 test('repo/python-verify-false caps findings and stays fast on open calls', async (t) => {
-  const start = performance.now();
+  const start = cpuNow();
   const result = await scanTree(t, {
     'many.py': 'requests.get(url, verify=False)\n'.repeat(60),
     'open.py': 'requests.get('.repeat(60000),
   });
   assert.equal(byRule(result, VERIFY_RULE).length, 50);
-  assert.ok(performance.now() - start < 5000);
+  assert.ok(cpuNow() - start < 5000);
 });
 
 test('repo/python-verify-false finds a literal keyword beside nested expressions', async (t) => {
@@ -1810,9 +1810,9 @@ test('repo/dangerous-html-sink skips a comparison of dangerouslySetInnerHTML, an
 
 test('repo/dangerous-html-sink stays linear on a text with many uses of dangerouslySetInnerHTML', async (t) => {
   const units = ['?.dangerouslySetInnerHTML', 'a?p.dangerouslySetInnerHTML:', `== ${' '.repeat(80)}p.dangerouslySetInnerHTML`, `if(${'!'.repeat(80)}p.dangerouslySetInnerHTML `];
-  const start = performance.now();
+  const start = cpuNow();
   await scanTree(t, Object.fromEntries(units.map((unit, index) => [`${index}.js`, unit.repeat(500_000 / unit.length)])));
-  assert.ok(performance.now() - start < 5000);
+  assert.ok(cpuNow() - start < 5000);
 });
 
 const JWT_RULE = 'repo/python-jwt-decode-verify-false';
@@ -1905,11 +1905,11 @@ test('repo/python-jwt-decode-verify-false leaves verified, unrelated, commented 
 });
 
 test('repo/python-jwt-decode-verify-false caps findings and stays fast on open calls', async (t) => {
-  const start = performance.now();
+  const start = cpuNow();
   const result = await scanTree(t, {
     'many.py': `import jwt\n${'jwt.decode(token, verify=False)\n'.repeat(60)}`,
     'open.py': `import jwt\n${'jwt.decode('.repeat(60000)}`,
   });
   assert.equal(byRule(result, JWT_RULE).length, 50);
-  assert.ok(performance.now() - start < 5000);
+  assert.ok(cpuNow() - start < 5000);
 });

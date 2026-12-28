@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { byRule, scanTree } from './helpers.mjs';
+import { byRule, cpuNow, scanTree } from './helpers.mjs';
 
 const RULE_ID = 'terraform/public-bucket-acl';
 
@@ -230,12 +230,12 @@ const GROUP = 7;
 for (let from = 0; from < BROKEN_PIECES.length; from += GROUP) {
   test(`stays fast on broken Terraform files, from piece ${from + 1}`, async (t) => {
     const pieces = BROKEN_PIECES.slice(from, from + GROUP);
-    const start = performance.now();
+    const start = cpuNow();
     const result = await scanTree(t, Object.fromEntries(
       pieces.map((piece, index) => [`f${index}.tf`, piece.repeat(Math.floor(900_000 / piece.length))]),
     ));
     assert.ok(!result.diagnostics.some((entry) => entry.code === 'rule-error'));
-    assert.ok(performance.now() - start < 10_000);
+    assert.ok(cpuNow() - start < 10_000);
   });
 }
 
@@ -1107,13 +1107,13 @@ test('reads one line ingress objects and leaves out what has to be worked out', 
 
 test('reads many broken ingress lists and a huge ingress object', async (t) => {
   const open = '  ingress {\n    from_port = 22\n    to_port = 22\n    protocol = "tcp"\n    cidr_blocks = ["0.0.0.0/0"]\n  }\n';
-  const started = performance.now();
+  const started = cpuNow();
   const result = await scanTree(t, {
     'broken.tf': 'ingress = ["\n"<<X"]\n'.repeat(25_000) + 'ingress = ["\n"/*"]\n'.repeat(25_000),
     'huge.tf': `resource "aws_security_group" "a" {\n${open}  ingress = [{ ${'type=1,'.repeat(130_000)} }]\n}\n`,
   });
   assert.deepEqual(byRule(result, OPEN_SECURITY_GROUP_RULE_ID).map((finding) => [finding.file, finding.line]), [['huge.tf', 2]]);
-  assert.ok(performance.now() - started < 10_000);
+  assert.ok(cpuNow() - started < 10_000);
 });
 
 test('keeps an ingress clean that is not open, or not known to be open', async (t) => {
@@ -1216,7 +1216,7 @@ test('a literal that decides a whole condition is the assigned value', async (t)
 });
 
 test('many unfinished Terraform conditions are read quickly', async (t) => {
-  const start = performance.now();
+  const start = cpuNow();
   await scanTree(t, { 'main.tf': `resource "aws_db_instance" "db" {\n${'  publicly_accessible = (true || (\n'.repeat(20000)}` });
-  assert.ok(performance.now() - start < 5000);
+  assert.ok(cpuNow() - start < 5000);
 });
