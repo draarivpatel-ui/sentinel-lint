@@ -1238,7 +1238,10 @@ const EXTRACTALL_PART_RE =
 const EXTRACTALL_NAME_RE = /extractall\s*\($/;
 const AS_NAME_RE = /\s+as\s+([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)/y;
 // Libraries with archives whose extractall takes no filter.
-const OTHER_ARCHIVES = new Set(['zipfile', 'py7zr', 'rarfile']);
+const OTHER_ARCHIVES = new Set(['zipfile', 'py7zr', 'rarfile', 'pyzipper']);
+// The extractall of pandas always follows `.str` and searches text.
+const TEXT_ACCESSOR_RE = /\.[\s\\]*str[\s\\]*\.\s*$/;
+const MAX_TEXT_ACCESSOR = 200;
 // Methods of tarfile.TarFile that open an archive.
 const TAR_METHOD_RE = /^\.(?:open|(?:tar|gz|bz2|xz|zst)open)$/;
 const MAX_DEFAULT_FILTER = 500;
@@ -1348,12 +1351,15 @@ function unfilteredExtractions(masked, text, onLimit) {
       if (path === undefined || path.endsWith('.extractall')) {
         const archive = path?.slice(0, -'.extractall'.length);
         const follows = chained !== undefined && closed !== null && masked.slice(closedEnd, match.index).trim() === '';
-        calls.push({
-          index: match.index + EXTRACTALL_NAME_RE.exec(match[0]).index,
-          openParen: match.index + match[0].length - 1,
-          openedBy: follows ? closed.path : openedWith.get(archive),
-          hasDefault: objectDefaults.has(archive),
-        });
+        const index = match.index + EXTRACTALL_NAME_RE.exec(match[0]).index;
+        if (!TEXT_ACCESSOR_RE.test(masked.slice(Math.max(0, index - MAX_TEXT_ACCESSOR), index))) {
+          calls.push({
+            index,
+            openParen: match.index + match[0].length - 1,
+            openedBy: follows ? closed.path : openedWith.get(archive),
+            hasDefault: objectDefaults.has(archive),
+          });
+        }
       } else {
         for (const name of assignedNames(masked, match.index)) setOpener(name, path);
       }
