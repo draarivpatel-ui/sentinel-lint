@@ -74,6 +74,7 @@ function inferFormat(ruleId, lang) {
   if (lang === 'dotenv') return 'dotenv';
   if (lang === 'yaml' || lang === 'yml') return 'yaml';
   if (lang === 'json') return category === 'mcp' ? 'jsonc' : 'json';
+  if (lang === 'text' && ruleId.startsWith('supply-chain/pip-')) return 'pipreq';
   if (lang === 'ini' && ruleId === 'supply-chain/npmrc-strict-ssl-off') return 'npmrc';
   if (lang === 'ini') return null;
   return null;
@@ -85,6 +86,7 @@ function targetFile(ruleId, format) {
   if (format === 'dockerfile') return 'Dockerfile';
   if (format === 'dotenv') return '.env';
   if (format === 'npmrc') return '.npmrc';
+  if (format === 'pipreq') return 'requirements.txt';
   if (format === 'jsonc') return '.mcp.json';
   if (format === 'json') return ruleId.startsWith('supply-chain/') ? 'package.json' : 'x.json';
   if (category === 'actions') return '.github/workflows/a.yml';
@@ -435,6 +437,49 @@ function dockerTransforms({ text }) {
   ];
 }
 
+function pipreqTransforms({ text }) {
+  const optionLine = /^(\s*)(--[a-z-]+)([= ])(\S.*)$/im;
+  return [
+    ['wide-option-spacing', () => {
+      const changed = text.replace(/^(\s*)(--[a-z-]+) (\S.*)$/im, '$1$2   $3');
+      return changed === text ? null : { text: changed, lineMode: 'same' };
+    }],
+    ['equals-form', () => {
+      const match = /^(\s*)(--[a-z-]+) ([^\s#][^#\n]*?)\s*$/im.exec(text);
+      if (!match) return null;
+      const at = match.index;
+      const line = `${match[1]}${match[2]}=${match[3]}`;
+      return { text: `${text.slice(0, at)}${line}${text.slice(at + match[0].length)}`, lineMode: 'same' };
+    }],
+    ['double-quotes', () => {
+      const changed = text.replace(/^(\s*--[a-z-]+[= ])([A-Za-z0-9_./:@+-]+)(\s*)$/im, '$1"$2"$3');
+      return changed === text ? null : { text: changed, lineMode: 'same' };
+    }],
+    ['single-quotes', () => {
+      const changed = text.replace(/^(\s*--[a-z-]+[= ])([A-Za-z0-9_./:@+-]+)(\s*)$/im, "$1'$2'$3");
+      return changed === text ? null : { text: changed, lineMode: 'same' };
+    }],
+    ['line-comment', () => ({ text: `# semantic probe\n${text}`, lineMode: { shift: 1 } })],
+    ['trailing-comment', () => {
+      const match = /^(\s*--[^\n#\n]+?)(\s*)$/im.exec(text);
+      if (!match) return null;
+      const at = match.index;
+      return { text: `${text.slice(0, at)}${match[1]}  # semantic probe${text.slice(at + match[0].length)}`, lineMode: 'same' };
+    }],
+    ['line-continuation', () => {
+      const lines = text.split('\n');
+      for (let index = 0; index < lines.length; index += 1) {
+        const match = /^(\s*--[a-z-]+) (\S.*)$/.exec(lines[index]);
+        if (!match) continue;
+        lines.splice(index, 1, `${match[1]} \\`, `  ${match[2]}`);
+        return { text: lines.join('\n'), lineMode: 'unknown' };
+      }
+      return null;
+    }],
+    ['crlf', () => ({ text: text.replace(/\n/g, '\r\n'), lineMode: 'same' })],
+  ];
+}
+
 function npmrcTransforms({ text }) {
   return [
     ['spaces-around-equals', () => {
@@ -560,6 +605,7 @@ function transformsFor(caseInfo, baseline) {
   if (caseInfo.format === 'dockerfile') return dockerTransforms(context);
   if (caseInfo.format === 'dotenv') return dotenvTransforms(context);
   if (caseInfo.format === 'npmrc') return npmrcTransforms(context);
+  if (caseInfo.format === 'pipreq') return pipreqTransforms(context);
   if (caseInfo.format === 'json' || caseInfo.format === 'jsonc') return jsonTransforms(context);
   return [];
 }

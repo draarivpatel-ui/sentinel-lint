@@ -186,6 +186,26 @@ def npmrc_load(text):
         data.pop('userconfig', None)
         return data
 
+
+def pipreq_load(text):
+    try:
+        from pip._internal.req.req_file import preprocess, get_line_parser
+    except Exception as error:
+        raise RuntimeError('no pip requirements parser') from error
+    parse_line = get_line_parser(None)
+    parsed = []
+    for _line_number, line in preprocess(text):
+        args, opts = parse_line(line)
+        values = []
+        for key in sorted(opts.__dict__):
+            value = opts.__dict__[key]
+            if value is None or isinstance(value, (str, int, float, bool, list, tuple)):
+                values.append((key, canon(value)))
+            else:
+                values.append((key, ('repr', repr(value))))
+        parsed.append((args, tuple(values)))
+    return tuple(parsed)
+
 def docker_lines(text):
     return text.split('\n')
 
@@ -301,6 +321,8 @@ def canonical(format_name, text, bool_strings=False, rule_id=''):
         return canon(dotenv_load(text))
     if format_name == 'npmrc':
         return canon(npmrc_load(text))
+    if format_name == 'pipreq':
+        return pipreq_load(text)
     if format_name == 'toml':
         if tomllib is None:
             raise RuntimeError('no TOML library')
