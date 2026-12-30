@@ -8,7 +8,7 @@ All notable changes to sentinel-lint are documented in this file. The format is 
 
 - Added `actions/missing-timeout-minutes` (CWE-770), an informational rule that reports a workflow job with no `timeout-minutes` on the job or on every step. Reusable workflow call jobs are skipped, every explicit value counts as a choice, YAML aliases and merge keys are resolved, and there is no autofix because the right duration depends on the project. Most repositories get new findings from it. They fail a build only where the threshold is `info` (`failOn: "info"`, or `fail-on: low` in the Action); set the rule to `off` there, or give the jobs a limit.
 
-- Added `repo/python-chmod-world-writable` (CWE-732), which reports `os.chmod` calls, also through an imported alias, whose mode is an octal integer literal that gives every local user write access, such as `0o777` or `0o666`. A mode held in a variable or built from `stat` constants stays quiet.
+- Added `repo/python-chmod-world-writable` (CWE-732), which reports `os.chmod` calls, also through an imported alias, whose mode is an octal integer literal that gives every local user write access, such as `0o777` or `0o666`. A mode held in a variable or built from `stat` constants stays quiet, as do sticky-bit modes such as `0o1777`, the usual mode for a `/tmp`-style shared directory.
 
 ### Changed
 
