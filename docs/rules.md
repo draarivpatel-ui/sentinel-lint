@@ -2951,8 +2951,10 @@ Recognizes module aliases, direct `from os import chmod` imports (including
 aliases and parenthesized imports), and star imports. The mode may be the
 second positional argument or a `mode=` keyword. Comments and string contents
 are masked; unrelated objects' `chmod` methods are ignored. Safe modes such as
-`0o600` and `0o644`, a mode held in a variable, a mode built from `stat`
-constants, `os.fchmod` and `pathlib.Path.chmod` are not reported.
+`0o600` and `0o644`, sticky-bit modes such as `0o1777` (the usual mode for a
+`/tmp`-style shared directory, which is world-writable by design), a mode held
+in a variable, a mode built from `stat` constants, `os.fchmod` and
+`pathlib.Path.chmod` are not reported.
 
 This is a static source check: imports apply across the file, without Python
 scope or reassignment tracking. Dynamic imports and indirect calls are not
