@@ -81,6 +81,38 @@ def yaml_load_all(text):
     raise RuntimeError('no YAML library')
 
 
+
+def expand_yaml_merges(value):
+    if isinstance(value, list):
+        return [expand_yaml_merges(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    merged = {}
+    merge_value = value.get('<<')
+    if merge_value is not None:
+        sources = merge_value if isinstance(merge_value, list) else [merge_value]
+        for source in sources:
+            source = expand_yaml_merges(source)
+            if isinstance(source, dict):
+                merged.update(source)
+    for key, item in value.items():
+        if key == '<<':
+            continue
+        merged[key] = expand_yaml_merges(item)
+    return merged
+
+
+def strip_compose_extensions(value):
+    if isinstance(value, list):
+        return [strip_compose_extensions(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    return {
+        key: strip_compose_extensions(item)
+        for key, item in value.items()
+        if not (isinstance(key, str) and key.startswith('x-'))
+    }
+
 def jsonable(value):
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
@@ -236,9 +268,12 @@ def docker_canon(text):
     return instructions
 
 
-def canonical(format_name, text, bool_strings=False):
+def canonical(format_name, text, bool_strings=False, rule_id=''):
     if format_name == 'yaml':
-        return canon(yaml_load_all(text))
+        loaded = expand_yaml_merges(yaml_load_all(text))
+        if rule_id.startswith('container/'):
+            loaded = strip_compose_extensions(loaded)
+        return canon(loaded)
     if format_name == 'hcl':
         return canon(hcl_load(text), bool_strings)
     if format_name == 'jsonc':
@@ -286,8 +321,8 @@ def main():
     else:
         for req in requests:
             try:
-                left = canonical(req['format'], req['original'], req.get('boolStrings', False))
-                right = canonical(req['format'], req['variant'], req.get('boolStrings', False))
+                left = canonical(req['format'], req['original'], req.get('boolStrings', False), req.get('ruleId', ''))
+                right = canonical(req['format'], req['variant'], req.get('boolStrings', False), req.get('ruleId', ''))
                 answers.append({'id': req['id'], 'ok': True, 'same': left == right})
             except Exception as error:
                 answers.append({'id': req['id'], 'ok': False, 'same': False, 'error': str(error)})

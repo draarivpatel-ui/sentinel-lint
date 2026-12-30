@@ -169,7 +169,7 @@ function extractCases(markdown) {
       if (segments.length === 0) {
         const category = ruleId.split('/')[0];
         const before = body.slice(Math.max(0, fence.index - 140), fence.index);
-        let kind = /(?:safe|after|clean)[^\n]*$/i.test(before) ? 'safe' : 'finding';
+        let kind = /\b(?:safe|after|clean)\b[^\n]*\n\s*$/i.test(before) ? 'safe' : 'finding';
         if (category === 'mcp') {
           kind = unmarkedIndex === 0 ? 'finding' : 'safe';
           unmarkedIndex += 1;
@@ -217,6 +217,7 @@ function yamlTransforms(base) {
   const { text, maxFindingLine } = base;
   const list = [
     ['crlf', () => ({ text: text.replace(/\n/g, '\r\n'), lineMode: 'same' })],
+    ['cr-only', () => ({ text: text.replace(/\n/g, '\r'), lineMode: 'same' })],
     ['bom', () => ({ text: '\ufeff' + text, lineMode: 'same' })],
     ['document-start', () => (text.startsWith('---\n') || text.startsWith('---\r\n') ? null : { text: `---\n${text}`, lineMode: { shift: 1 } })],
     ['comments-between', () => ({ text: insertAfterLine(text, maxFindingLine + 1, '# semantic form probe\n# another probe'), lineMode: 'same' })],
@@ -250,6 +251,37 @@ function yamlTransforms(base) {
       const tabbed = text.replace(/^(\s*)- (?=[A-Za-z_][A-Za-z0-9_-]*\s*:)/gm, '$1-\t');
       return tabbed === text ? null : { text: tabbed, lineMode: 'same' };
     }],
+    ['compose-merge-key', () => {
+      if (!text.startsWith('services:')) return null;
+      const lines = text.split('\n');
+      const serviceLines = [];
+      lines.forEach((line, index) => {
+        if (/^  [A-Za-z0-9_-]+:\s*$/.test(line)) serviceLines.push(index);
+      });
+      const assignments = new Map();
+      for (const serviceLine of serviceLines) {
+        const end = serviceLines.find((other) => other > serviceLine) ?? lines.length;
+        for (let index = serviceLine + 1; index < end; index += 1) {
+          const match = /^    ([A-Za-z_][A-Za-z0-9_-]*): ([^#'\n]+?)\s*$/.exec(lines[index]);
+          if (!match) continue;
+          const key = `${match[1]}: ${match[2]}`;
+          if (!assignments.has(key)) assignments.set(key, []);
+          assignments.get(key).push({ serviceLine, index, key: match[1], value: match[2] });
+        }
+      }
+      for (const [shared, places] of assignments.entries()) {
+        const services = new Set(places.map((place) => place.serviceLine));
+        if (places.length < 2 || services.size !== places.length) continue;
+        const changed = lines.slice();
+        for (const place of [...places].sort((a, b) => b.index - a.index)) changed.splice(place.index, 1);
+        for (const place of [...places].sort((a, b) => b.serviceLine - a.serviceLine)) changed.splice(place.serviceLine + 1, 0, '    <<: *probe-shared');
+        const at = changed.findIndex((line) => line === 'services:');
+        if (at < 0) return null;
+        changed.splice(at, 0, 'x-probe-shared: &probe-shared', `  ${shared}`, '');
+        return { text: changed.join('\n'), lineMode: 'unknown' };
+      }
+      return null;
+    }],
     ['flow-step', () => {
       const lines = text.split('\n');
       for (let index = 0; index < lines.length; index += 1) {
@@ -264,12 +296,28 @@ function yamlTransforms(base) {
       }
       return null;
     }],
+    ['anchor-on-value', () => {
+      const match = /^([ \t]*(?:-[ \t]+)?[A-Za-z_][A-Za-z0-9_-]*[ \t]*:[ \t]+)([A-Za-z0-9_./@+:-]{3,})([ \t]*)$/m.exec(text);
+      if (!match || !simpleYamlValue(match[2])) return null;
+      const at = match.index + match[1].length;
+      return { text: `${text.slice(0, at)}&probe ${text.slice(at)}`, lineMode: 'same' };
+    }],
     ['run-block-literal', () => {
       const lines = text.split('\n');
       for (let index = 0; index < lines.length; index += 1) {
-        const match = /^(\s*)run:\s+(\S(?:.*\S)?)\s*$/.exec(lines[index]);
-        if (!match || match[2].includes(' #') || match[2].startsWith('${{') || /^[|>&*!%@`\[\]{},#?]/.test(match[2])) continue;
-        lines.splice(index, 1, `${match[1]}run: |-`, `${match[1]}  ${match[2]}`);
+        const match = /^([ \t]*)(-[ \t]+)?run:[ \t]+(\S(?:.*\S)?)[ \t]*$/.exec(lines[index]);
+        if (!match || match[3].includes(' #') || match[3].startsWith('${{') || /^[|>&*!%@`\[\]{},#?]/.test(match[3])) continue;
+        lines.splice(index, 1, `${match[1]}${match[2] ?? ''}run: |-`, `${match[1]}${match[2] ? '    ' : '  '}${match[3]}`);
+        return { text: lines.join('\n'), lineMode: 'unknown' };
+      }
+      return null;
+    }],
+    ['run-block-folded', () => {
+      const lines = text.split('\n');
+      for (let index = 0; index < lines.length; index += 1) {
+        const match = /^([ \t]*)(-[ \t]+)?run:[ \t]+(\S(?:.*\S)?)[ \t]*$/.exec(lines[index]);
+        if (!match || match[3].includes(' #') || match[3].startsWith('${{') || /^[|>&*!%@`\[\]{},#?]/.test(match[3])) continue;
+        lines.splice(index, 1, `${match[1]}${match[2] ?? ''}run: >-`, `${match[1]}${match[2] ? '    ' : '  '}${match[3]}`);
         return { text: lines.join('\n'), lineMode: 'unknown' };
       }
       return null;
@@ -579,6 +627,7 @@ async function main() {
   const validationRequests = generated.filter((entry) => entry.text !== undefined).map((entry) => ({
     id: entry.id,
     format: entry.caseInfo.format,
+    ruleId: entry.caseInfo.ruleId,
     original: entry.caseInfo.text,
     variant: entry.text,
     boolStrings: entry.boolStrings === true,
