@@ -2331,6 +2331,8 @@ const pythonOsSystem = defineRule({
 
 // An octal mode literal, optionally parenthesized or passed as mode=, whose
 // last digit (the "others" permissions) carries the write bit: 2, 3, 6 or 7.
+// Modes that also set the sticky bit (the 0o1000 bit, as in 0o1777 for a
+// /tmp-style shared directory) are world-writable by design and stay quiet.
 const WORLD_WRITABLE_MODE_RE =
   /^(?:\s|\\\r?\n)*(?<keyword>mode(?:\s|\\\r?\n)*=(?:\s|\\\r?\n)*)?\(?(?:\s|\\\r?\n)*(?<mode>0[oO][0-7](?:_?[0-7])*)(?:\s|\\\r?\n)*\)?(?:\s|\\\r?\n)*$/;
 
@@ -2369,7 +2371,13 @@ const pythonChmodWorldWritable = defineRule({
         if (!match) continue;
         // The mode is the second positional argument, or a mode= keyword.
         if (position !== 1 && match.groups.keyword === undefined) continue;
-        if ('2367'.includes(match.groups.mode.at(-1))) mode = match.groups.mode;
+        const digits = match.groups.mode.slice(2).replaceAll('_', '');
+        // The special-bits digit sits just before the three permission
+        // digits; an odd value there means the sticky bit is set.
+        const specialBits = digits.length >= 4 ? digits.at(-4) : '0';
+        if ('2367'.includes(digits.at(-1)) && !'1357'.includes(specialBits)) {
+          mode = match.groups.mode;
+        }
         break;
       }
       if (mode === null) continue;
