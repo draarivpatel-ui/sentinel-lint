@@ -74,6 +74,7 @@ function inferFormat(ruleId, lang) {
   if (lang === 'dotenv') return 'dotenv';
   if (lang === 'yaml' || lang === 'yml') return 'yaml';
   if (lang === 'json') return category === 'mcp' ? 'jsonc' : 'json';
+  if (lang === 'ini' && ruleId === 'supply-chain/npmrc-strict-ssl-off') return 'npmrc';
   if (lang === 'ini') return null;
   return null;
 }
@@ -82,7 +83,8 @@ function targetFile(ruleId, format) {
   const category = ruleId.split('/')[0];
   if (format === 'hcl') return 'main.tf';
   if (format === 'dockerfile') return 'Dockerfile';
-  if (format === 'dotenv') return ruleId === 'supply-chain/npmrc-strict-ssl-off' ? '.npmrc' : '.env';
+  if (format === 'dotenv') return '.env';
+  if (format === 'npmrc') return '.npmrc';
   if (format === 'jsonc') return '.mcp.json';
   if (format === 'json') return ruleId.startsWith('supply-chain/') ? 'package.json' : 'x.json';
   if (category === 'actions') return '.github/workflows/a.yml';
@@ -433,6 +435,36 @@ function dockerTransforms({ text }) {
   ];
 }
 
+function npmrcTransforms({ text }) {
+  return [
+    ['spaces-around-equals', () => {
+      const changed = text.replace(/^(\s*[A-Za-z_@][A-Za-z0-9_:@./-]*)\s*=\s*/gm, '$1  =  ');
+      return changed === text ? null : { text: changed, lineMode: 'same' };
+    }],
+    ['double-quotes', () => {
+      const changed = text.replace(/^(\s*[A-Za-z_@][A-Za-z0-9_:@./-]*\s*=\s*)([A-Za-z0-9_./:@+-]+)(\s*)$/gm, '$1"$2"$3');
+      return changed === text ? null : { text: changed, lineMode: 'same' };
+    }],
+    ['single-quotes', () => {
+      const changed = text.replace(/^(\s*[A-Za-z_@][A-Za-z0-9_:@./-]*\s*=\s*)([A-Za-z0-9_./:@+-]+)(\s*)$/gm, "$1'$2'$3");
+      return changed === text ? null : { text: changed, lineMode: 'same' };
+    }],
+    ['assignment-order', () => {
+      const lines = text.split('\n');
+      const indexes = [];
+      lines.forEach((line, index) => {
+        if (/^\s*[A-Za-z_@][A-Za-z0-9_:@./-]*\s*=/.test(line)) indexes.push(index);
+      });
+      if (indexes.length < 2) return null;
+      const values = indexes.map((index) => lines[index]).reverse();
+      indexes.forEach((lineIndex, at) => { lines[lineIndex] = values[at]; });
+      return { text: lines.join('\n'), lineMode: 'unknown' };
+    }],
+    ['semicolon-comment', () => ({ text: `; semantic probe\n${text}`, lineMode: { shift: 1 } })],
+    ['crlf', () => ({ text: text.replace(/\n/g, '\r\n'), lineMode: 'same' })],
+  ];
+}
+
 function dotenvTransforms({ text }) {
   const assignments = () => {
     const lines = text.split('\n');
@@ -527,6 +559,7 @@ function transformsFor(caseInfo, baseline) {
   if (caseInfo.format === 'hcl') return terraformTransforms(context);
   if (caseInfo.format === 'dockerfile') return dockerTransforms(context);
   if (caseInfo.format === 'dotenv') return dotenvTransforms(context);
+  if (caseInfo.format === 'npmrc') return npmrcTransforms(context);
   if (caseInfo.format === 'json' || caseInfo.format === 'jsonc') return jsonTransforms(context);
   return [];
 }

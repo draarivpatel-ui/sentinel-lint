@@ -7,7 +7,7 @@ BuildKit Python parser, so the canonicalizer below follows the instruction,
 continuation, comment, escape directive and heredoc rules in the BuildKit
 Dockerfile reference.
 """
-import sys, json, io, re
+import sys, json, io, re, subprocess, tempfile, os
 
 try:
     from ruamel.yaml import YAML as RYAML
@@ -170,6 +170,22 @@ def dotenv_load(text):
     return dict(dotenv_values(stream=io.StringIO(text), interpolate=False))
 
 
+
+def npmrc_load(text):
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, 'user.npmrc')
+        with open(path, 'w', encoding='utf-8', newline='') as output:
+            output.write(text)
+        run = subprocess.run(
+            ['npm', 'config', 'list', '--json', '--userconfig', path],
+            capture_output=True,
+        )
+        if run.returncode != 0:
+            raise RuntimeError(run.stderr.decode('utf-8', 'replace').strip() or 'npm config list failed')
+        data = json.loads(run.stdout.decode('utf-8'))
+        data.pop('userconfig', None)
+        return data
+
 def docker_lines(text):
     return text.split('\n')
 
@@ -283,6 +299,8 @@ def canonical(format_name, text, bool_strings=False, rule_id=''):
         return canon(json.loads(text))
     if format_name == 'dotenv':
         return canon(dotenv_load(text))
+    if format_name == 'npmrc':
+        return canon(npmrc_load(text))
     if format_name == 'toml':
         if tomllib is None:
             raise RuntimeError('no TOML library')
