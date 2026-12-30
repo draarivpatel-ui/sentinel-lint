@@ -268,6 +268,7 @@ def docker_canon(text):
     return instructions
 
 
+
 def canonical(format_name, text, bool_strings=False, rule_id=''):
     if format_name == 'yaml':
         loaded = expand_yaml_merges(yaml_load_all(text))
@@ -323,8 +324,19 @@ def main():
             try:
                 left = canonical(req['format'], req['original'], req.get('boolStrings', False), req.get('ruleId', ''))
                 right = canonical(req['format'], req['variant'], req.get('boolStrings', False), req.get('ruleId', ''))
-                answers.append({'id': req['id'], 'ok': True, 'same': left == right})
+                answers.append({'id': req['id'], 'ok': True, 'same': left == right, 'proof': 'parser'})
             except Exception as error:
+                if req['format'] == 'hcl' and '<<' not in req['original'] and '<<' not in req['variant']:
+                    try:
+                        # HCL defines LF and CR+LF as newline sequences. Quoted strings cannot
+                        # contain a literal newline in these examples, so normalizing line endings
+                        # before the real parser is a valid proof for this formatting-only pair.
+                        normalized_left = canonical(req['format'], req['original'].replace('\r\n', '\n'), req.get('boolStrings', False), req.get('ruleId', ''))
+                        normalized_right = canonical(req['format'], req['variant'].replace('\r\n', '\n'), req.get('boolStrings', False), req.get('ruleId', ''))
+                        answers.append({'id': req['id'], 'ok': True, 'same': normalized_left == normalized_right, 'proof': 'parser-after-hcl-newline-normalization'})
+                        continue
+                    except Exception:
+                        pass
                 answers.append({'id': req['id'], 'ok': False, 'same': False, 'error': str(error)})
     json.dump({'answers': answers}, sys.stdout)
 

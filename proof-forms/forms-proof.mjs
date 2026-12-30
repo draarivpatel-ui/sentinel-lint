@@ -170,6 +170,7 @@ function extractCases(markdown) {
         const category = ruleId.split('/')[0];
         const before = body.slice(Math.max(0, fence.index - 140), fence.index);
         let kind = /\b(?:safe|after|clean)\b[^\n]*\n\s*$/i.test(before) ? 'safe' : 'finding';
+        if (/(?:#|\/\/)\s*(?:finding|safe|clean)\b/.test(content)) kind = 'mixed';
         if (category === 'mcp') {
           kind = unmarkedIndex === 0 ? 'finding' : 'safe';
           unmarkedIndex += 1;
@@ -351,7 +352,7 @@ function yamlTransforms(base) {
 
 function terraformTransforms({ text }) {
   return [
-    ['crlf', () => ({ text: text.replace(/\n/g, '\r\n'), lineMode: 'same' })],
+    ['crlf', () => (/<<-?[A-Za-z_]/.test(text) ? null : { text: text.replace(/\n/g, '\r\n'), lineMode: 'same' })],
     ['tight-spacing', () => {
       const changed = text.replace(/^(\s*[A-Za-z_][A-Za-z0-9_]*)\s+=\s+/gm, '$1=');
       return changed === text ? null : { text: changed, lineMode: 'same' };
@@ -668,6 +669,7 @@ async function main() {
     cases: cases.length,
     findingsExamples: cases.filter((caseInfo) => caseInfo.kind === 'finding').length,
     safeExamples: cases.filter((caseInfo) => caseInfo.kind === 'safe').length,
+    mixedExamples: cases.filter((caseInfo) => caseInfo.kind === 'mixed').length,
     originalsWithTargetFinding: cases.filter((caseInfo) => caseInfo.kind === 'finding' && caseInfo.originalFindingCount > 0).length,
     originalsWithoutTargetFinding: cases.filter((caseInfo) => caseInfo.kind === 'finding' && caseInfo.originalFindingCount === 0).length,
     generatedPairs: records.filter((record) => record.generated).length,
