@@ -1603,6 +1603,68 @@ test('repo/python-os-system does not read a long unclosed call as closed', async
   ]);
 });
 
+const CHMOD_RULE = 'repo/python-chmod-world-writable';
+
+test('repo/python-chmod-world-writable flags direct, aliased and from-import calls', async (t) => {
+  const result = await scanTree(t, {
+    'module.py': 'import os\nos.chmod("/tmp/shared-data", 0o777)\nos.chmod(path, 0o666)\n  os.chmod(path, 0o757)\nos.chmod(path, 0o2777)\n',
+    'alias.py': 'import os as operating_system\noperating_system.chmod(path, 0o777)\n',
+    'direct.py': 'from os import chmod\nchmod(path, 0o777)\n',
+    'renamed.py': 'from os import chmod as make_writable\nmake_writable(path, mode=0o777)\n',
+    'star.py': 'from os import *\nchmod(path, (0O7_77))\n',
+  });
+  const findings = byRule(result, CHMOD_RULE);
+  assert.equal(findings.length, 8);
+  assert.deepEqual(
+    findings.filter((finding) => finding.file === 'module.py').map(({ line, column }) => [line, column]),
+    [[2, 1], [3, 1], [4, 3], [5, 1]],
+  );
+  assert.equal(findings[0].severity, 'warning');
+  assert.equal(findings[0].cwe, 'CWE-732');
+  assert.match(findings[0].message, /world-writable/);
+});
+
+test('repo/python-chmod-world-writable ignores safe modes and near misses', async (t) => {
+  const result = await scanTree(t, {
+    'clean.py': [
+      'import os',
+      'import stat',
+      'from pathlib import Path',
+      'os.chmod("/tmp/private-data", 0o600)',
+      'os.chmod("/tmp/published-data", 0o644)',
+      'os.chmod("/tmp", 0o1777)',
+      'os.chmod(path, 0o1666)',
+      'os.chmod(path, mode=0o1_777)',
+      'os.chmod(path, 0o3777)',
+      'os.chmod(path, 0o7777)',
+      'mode = 0o777',
+      'os.chmod("/tmp/shared-data", mode)',
+      'os.chmod(path, stat.S_IRWXU | stat.S_IRWXG | stat.S_IRWXO)',
+      'os.chmod(path, 0o777 | stat.S_ISUID)',
+      'os.chmod(path, 511)',
+      'os.fchmod(fd, 0o777)',
+      'Path(path).chmod(0o777)',
+      'pathlib.Path.chmod(path, 0o777)',
+      'other.chmod(path, 0o777)',
+      '# os.chmod("/tmp/shared-data", 0o777)',
+      'note = "os.chmod(\'/tmp/shared-data\', 0o777)"',
+      'fn = os.chmod',
+    ].join('\n'),
+    'import-only.py': 'import os\n',
+    'unimported.py': 'os.chmod(path, 0o777)\n',
+    'alias.py': 'import os as operating_system\nos.chmod(path, 0o777)\n',
+    'other.txt': 'import os\nos.chmod(path, 0o777)\n',
+  });
+  assert.equal(byRule(result, CHMOD_RULE).length, 0);
+});
+
+test('repo/python-chmod-world-writable caps findings', async (t) => {
+  const result = await scanTree(t, {
+    'many.py': 'import os\n' + 'os.chmod(path, 0o777)\n'.repeat(1100),
+  });
+  assert.equal(byRule(result, CHMOD_RULE).length, 50);
+});
+
 const SHELVE_RULE = 'repo/python-shelve-open';
 
 test('repo/python-shelve-open flags imported module and direct calls', async (t) => {
