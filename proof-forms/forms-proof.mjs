@@ -8,13 +8,15 @@
  * rule's findings. It is a proof harness, not part of the package runtime.
  */
 import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdir, rm, writeFile, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { scan } from '../repo/src/engine.mjs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const REPO = path.resolve(HERE, '../repo');
+const SCRATCH_REPO = path.resolve(HERE, '../repo');
+const REPO = existsSync(path.join(SCRATCH_REPO, 'docs/rules.md')) ? SCRATCH_REPO : path.resolve(HERE, '..');
+const { scan } = await import(pathToFileURL(path.join(REPO, 'src/engine.mjs')).href);
 const VALIDATOR = path.join(HERE, 'form_validator.py');
 const OUT = path.join(HERE, 'out');
 const PYTHON = process.env.FORMS_PYTHON || 'python3';
