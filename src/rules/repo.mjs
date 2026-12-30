@@ -2329,6 +2329,65 @@ const pythonOsSystem = defineRule({
   },
 });
 
+// An octal mode literal, optionally parenthesized or passed as mode=, whose
+// last digit (the "others" permissions) carries the write bit: 2, 3, 6 or 7.
+const WORLD_WRITABLE_MODE_RE =
+  /^(?:\s|\\\r?\n)*(?<keyword>mode(?:\s|\\\r?\n)*=(?:\s|\\\r?\n)*)?\(?(?:\s|\\\r?\n)*(?<mode>0[oO][0-7](?:_?[0-7])*)(?:\s|\\\r?\n)*\)?(?:\s|\\\r?\n)*$/;
+
+const pythonChmodWorldWritable = defineRule({
+  id: 'repo/python-chmod-world-writable',
+  title: 'Python os.chmod makes a file world-writable',
+  category: 'repo',
+  severity: 'warning',
+  cwe: 'CWE-732',
+  docsUrl: DOCS + 'repopython-chmod-world-writable',
+  rationale:
+    'A world-writable file lets any local user replace its contents, which can turn a data file into a code execution path.',
+  fix: 'Use a least-privilege mode such as 0o600 for private files or 0o644 for files that only need to be readable by others.',
+  appliesTo: ['**/*.py'],
+  check(ctx) {
+    if (!hasWords(ctx.text, 'os')) return [];
+    const findings = [];
+    const masked = maskPythonSource(ctx.text);
+    let scanned = 0;
+    for (const start of importedCalls(masked, 'os', ['chmod'])) {
+      if (scanned > MAX_ARGUMENT_CHARACTERS) {
+        ctx.diagnostic?.(
+          'call-scan-work-limit',
+          `${ctx.path}: too many nested os.chmod calls; later calls were not checked`,
+        );
+        break;
+      }
+      const openParen = masked.indexOf('(', start);
+      if (openParen === -1) continue;
+      const args = readCallArgument(masked, openParen, (length) => {
+        scanned += length;
+      });
+      let mode = null;
+      for (const [position, { part }] of maskedArguments(args).entries()) {
+        const match = WORLD_WRITABLE_MODE_RE.exec(part);
+        if (!match) continue;
+        // The mode is the second positional argument, or a mode= keyword.
+        if (position !== 1 && match.groups.keyword === undefined) continue;
+        if ('2367'.includes(match.groups.mode.at(-1))) mode = match.groups.mode;
+        break;
+      }
+      if (mode === null) continue;
+      if (findings.length >= MAX_TOKENS_PER_FILE) {
+        reportFindingLimit(ctx, MAX_TOKENS_PER_FILE);
+        break;
+      }
+      const { line, column } = positionAt(ctx.text, start);
+      findings.push({
+        line,
+        column,
+        message: `os.chmod with mode ${mode} makes the file world-writable, so any local user can replace its contents. Use a least-privilege mode such as 0o600 or 0o644 instead.`,
+      });
+    }
+    return findings;
+  },
+});
+
 const pythonShelveOpen = defineRule({
   id: 'repo/python-shelve-open',
   title: 'Python shelve deserialization',
@@ -2758,6 +2817,7 @@ export const repoRules = Object.freeze([
   pythonTempfileMktemp,
   pythonMarshalLoads,
   pythonOsSystem,
+  pythonChmodWorldWritable,
   pythonShelveOpen,
   pythonXmlEtreeUnsafe,
   pythonSslUnverifiedContext,
