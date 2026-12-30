@@ -2931,6 +2931,33 @@ scope or reassignment tracking. Dynamic imports and indirect calls are not
 resolved; apart from fixed string literals, the rule does not determine
 whether the command is trusted.
 
+## repo/python-chmod-world-writable
+
+Severity: `warning` | CWE: CWE-732 | Applies to: `**/*.py`
+
+Flags `os.chmod(...)` in Python files with an `os` import when the mode is an
+octal integer literal that gives every local user write access, such as
+`0o777`, `0o666` or `0o757`. A world-writable file lets any local user replace
+its contents, which can turn a data file into a code execution path. Use a
+least-privilege mode such as `0o600` for private files or `0o644` for files
+that only need to be readable by others.
+
+```python
+import os
+os.chmod("/tmp/shared-data", 0o777)
+```
+
+Recognizes module aliases, direct `from os import chmod` imports (including
+aliases and parenthesized imports), and star imports. The mode may be the
+second positional argument or a `mode=` keyword. Comments and string contents
+are masked; unrelated objects' `chmod` methods are ignored. Safe modes such as
+`0o600` and `0o644`, a mode held in a variable, a mode built from `stat`
+constants, `os.fchmod` and `pathlib.Path.chmod` are not reported.
+
+This is a static source check: imports apply across the file, without Python
+scope or reassignment tracking. Dynamic imports and indirect calls are not
+resolved, and only an octal literal mode is read.
+
 ## repo/python-shelve-open
 
 Severity: `warning` | CWE: CWE-502 | Applies to: `**/*.py`
