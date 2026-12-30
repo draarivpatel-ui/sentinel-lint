@@ -1607,17 +1607,17 @@ const CHMOD_RULE = 'repo/python-chmod-world-writable';
 
 test('repo/python-chmod-world-writable flags direct, aliased and from-import calls', async (t) => {
   const result = await scanTree(t, {
-    'module.py': 'import os\nos.chmod("/tmp/shared-data", 0o777)\nos.chmod(path, 0o666)\n  os.chmod(path, 0o757)\n',
+    'module.py': 'import os\nos.chmod("/tmp/shared-data", 0o777)\nos.chmod(path, 0o666)\n  os.chmod(path, 0o757)\nos.chmod(path, 0o2777)\n',
     'alias.py': 'import os as operating_system\noperating_system.chmod(path, 0o777)\n',
     'direct.py': 'from os import chmod\nchmod(path, 0o777)\n',
     'renamed.py': 'from os import chmod as make_writable\nmake_writable(path, mode=0o777)\n',
     'star.py': 'from os import *\nchmod(path, (0O7_77))\n',
   });
   const findings = byRule(result, CHMOD_RULE);
-  assert.equal(findings.length, 7);
+  assert.equal(findings.length, 8);
   assert.deepEqual(
     findings.filter((finding) => finding.file === 'module.py').map(({ line, column }) => [line, column]),
-    [[2, 1], [3, 1], [4, 3]],
+    [[2, 1], [3, 1], [4, 3], [5, 1]],
   );
   assert.equal(findings[0].severity, 'warning');
   assert.equal(findings[0].cwe, 'CWE-732');
@@ -1632,6 +1632,11 @@ test('repo/python-chmod-world-writable ignores safe modes and near misses', asyn
       'from pathlib import Path',
       'os.chmod("/tmp/private-data", 0o600)',
       'os.chmod("/tmp/published-data", 0o644)',
+      'os.chmod("/tmp", 0o1777)',
+      'os.chmod(path, 0o1666)',
+      'os.chmod(path, mode=0o1_777)',
+      'os.chmod(path, 0o3777)',
+      'os.chmod(path, 0o7777)',
       'mode = 0o777',
       'os.chmod("/tmp/shared-data", mode)',
       'os.chmod(path, stat.S_IRWXU | stat.S_IRWXG | stat.S_IRWXO)',
