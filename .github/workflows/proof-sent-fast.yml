@@ -1,0 +1,32 @@
+name: proof sent fast
+
+on:
+  push:
+    branches: [proof/sent-fast-1]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: proof-sent-fast-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  proof:
+    permissions:
+      contents: read
+    name: token speed and equality proof
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: setup node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: run proof
+        run: node scripts/proof-sent-fast.mjs
