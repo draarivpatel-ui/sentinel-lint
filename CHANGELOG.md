@@ -4,6 +4,11 @@ All notable changes to sentinel-lint are documented in this file. The format is 
 
 ## [Unreleased]
 
+### Fixed
+
+- `repo/hardcoded-token` checks only the token shapes whose markers are in the file, so a file with one marker no longer pays for every GitLab token shape. Findings are unchanged.
+- `repo/hardcoded-token` treats lowercase GitLab examples with clear English example words as made up, and repeated copies of one value in one file now get the same placeholder answer.
+
 ## [0.22.0] - 2026-12-31
 
 ### Added
