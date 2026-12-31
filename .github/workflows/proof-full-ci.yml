@@ -68,6 +68,44 @@ jobs:
         working-directory: examples/agent-sdk
         run: npm test
 
+  token-precision:
+    needs: test
+    permissions:
+      contents: read
+    name: real GitLab token precision
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: setup node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: scan real GitLab projects
+        run: |
+          set -e
+          mkdir proof-real
+          printf '{}\n' > proof-real/empty.json
+          git clone --depth 1 --filter=blob:none https://github.com/python-gitlab/python-gitlab.git proof-real/python-gitlab
+          git clone --depth 1 --filter=blob:none https://github.com/NARKOZ/gitlab.git proof-real/ruby-gitlab
+          node bin/sentinel-lint.mjs scan proof-real/python-gitlab --format json --output proof-real/python.json --config proof-real/empty.json --fail-on off
+          node bin/sentinel-lint.mjs scan proof-real/ruby-gitlab --format json --output proof-real/ruby.json --config proof-real/empty.json --fail-on off
+          node --input-type=module <<'NODE'
+          import { readFile } from 'node:fs/promises';
+          const python = JSON.parse(await readFile('proof-real/python.json', 'utf8'));
+          const ruby = JSON.parse(await readFile('proof-real/ruby.json', 'utf8'));
+          const hits = (report) => report.findings.filter((finding) => finding.ruleId === 'repo/hardcoded-token');
+          const pythonHits = hits(python);
+          const wrongPlaces = pythonHits.filter((finding) => finding.file === 'tests/functional/fixtures/set_token.rb' || finding.file === 'docs/api-usage-graphql.rst');
+          if (wrongPlaces.length !== 0) throw new Error(`token findings remain in the repaired places: ${JSON.stringify(wrongPlaces)}`);
+          if (hits(ruby).length === 0) throw new Error('realistic GitLab fixture shapes were quiet too');
+          console.log(`python-gitlab hardcoded-token findings: ${pythonHits.length}, none in the repaired places`);
+          console.log(`NARKOZ/gitlab hardcoded-token findings still present: ${hits(ruby).length}`);
+          NODE
+
   fuzz:
     needs: test
     permissions:
