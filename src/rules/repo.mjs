@@ -463,6 +463,10 @@ const hardcodedToken = defineRule({
     const findings = [];
     const matches = findTokenMatches(ctx.text);
     const reported = matches.length > 0 && isMcpConfigFile(ctx.file) ? mcpCredentialValues(ctx.text) : [];
+    const placeholderValues = new Set();
+    for (const match of matches) {
+      if (looksLikePlaceholderLine(placeholderContext(ctx.text, match.index, match.value.length))) placeholderValues.add(match.value);
+    }
     const isMadeUp = madeUpTokenCheck(ctx.text);
     const inGitConfig = ctx.path === GIT_CONFIG_PATH || (ctx.path === 'config' && /(?:^|[\\/])\.git$/.test(ctx.root ?? ''));
     const gitCredentials = inGitConfig ? collectGitConfigCredentials(ctx.text) : [];
@@ -475,7 +479,7 @@ const hardcodedToken = defineRule({
     for (const match of matches) {
       if (reported.some((value) => value.includes(match.value))) continue;
       if (gitCredentials.some((credential) => overlaps(match, credential))) continue;
-      if (looksLikePlaceholderLine(placeholderContext(ctx.text, match.index, match.value.length))) continue;
+      if (placeholderValues.has(match.value)) continue;
       if (isMadeUp(match)) continue;
       if (findings.length >= MAX_TOKENS_PER_FILE) {
         noteLimit();

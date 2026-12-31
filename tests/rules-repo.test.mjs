@@ -54,6 +54,28 @@ test('repo/hardcoded-token leaves obvious made-up GitLab tokens quiet', async (t
   assert.deepEqual(byRule(result, 'repo/hardcoded-token'), []);
 });
 
+test('repo/hardcoded-token leaves a lowercase GitLab example with English words quiet', async (t) => {
+  const body = `${['python', 'gitlab', 'token'].join('-')}_`;
+  const token = `glpat-${body}`;
+  const result = await scanTree(t, { 'tests/set_token.rb': `token.set_token('${token}');\n` });
+  assert.deepEqual(byRule(result, 'repo/hardcoded-token'), []);
+});
+
+test('repo/hardcoded-token still reports a lowercase GitLab shape without example words', async (t) => {
+  const body = ['kqvzm', 'xwpfl', 'rtnab', 'chdyz'].join('');
+  const token = `glpat-${body}`;
+  const result = await scanTree(t, { 'src/config.js': `const key = "${token}";\n` });
+  assert.equal(byRule(result, 'repo/hardcoded-token').length, 1);
+});
+
+test('repo/hardcoded-token gives repeated values in one file one placeholder answer', async (t) => {
+  const repeated = `Use ${TOKEN} as a documentation example.\nconst key = "${TOKEN}";\n`;
+  const result = await scanTree(t, { 'docs/setup.md': repeated });
+  assert.deepEqual(byRule(result, 'repo/hardcoded-token'), []);
+  const control = await scanTree(t, { 'src/config.js': `const key = "${TOKEN}";\n` });
+  assert.equal(byRule(control, 'repo/hardcoded-token').length, 1);
+});
+
 
 test('repo/hardcoded-token flags a password in a root git remote address once', async (t) => {
   const password = `synthetic-password-${'123'}`;

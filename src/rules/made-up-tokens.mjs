@@ -24,6 +24,8 @@ const MIN_RUN = 4;
 const WORDS_RE = /^[a-z]{1,15}(?:[-_][a-z]{1,15})+$/;
 // Their real tokens always hold digits, and never are words with a hyphen between them.
 const NEVER_WORDS_RE = /^(?:xox[baprs]-|sk-ant-|github_pat_)/;
+// English example words in a body that otherwise uses only lowercase letters and separators.
+const GITLAB_EXAMPLE_WORDS_RE = /(?:token|example|sample|dummy|fake|placeholder)/;
 
 /** 0 for the same character, 1 for the next one and -1 for the one before, also from 9 to 0. */
 function stepBetween(left, right) {
@@ -99,6 +101,14 @@ export function madeUpTokenCheck(text) {
     const body = value.replace(GITLAB_TOKEN_PREFIX_RE, '').replace(TOKEN_PREFIX_RE, '');
     if (NEVER_WORDS_RE.test(value) && WORDS_RE.test(body)) return true;
     const letters = body.replace(/[-_.]/g, '');
+    if (
+      GITLAB_TOKEN_PREFIX_RE.test(value) &&
+      /^[a-z-_.]+$/.test(body) &&
+      letters.length >= MIN_BODY &&
+      GITLAB_EXAMPLE_WORDS_RE.test(letters)
+    ) {
+      return true;
+    }
     return letters.length >= MIN_BODY && isMadeOfRuns(letters);
   };
 }
