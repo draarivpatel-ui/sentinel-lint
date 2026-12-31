@@ -456,7 +456,28 @@ const TOKEN_PATTERNS = Object.freeze([
 ]);
 
 // One look for all parts, because nearly every text has none of them.
-const ANY_TOKEN_RE = new RegExp([...new Set(TOKEN_PATTERNS.map(({ part }) => part))].join('|'));
+const TOKEN_PARTS = Object.freeze([...new Set(TOKEN_PATTERNS.map(({ part }) => part))]);
+const TOKEN_PART_INDEX = new Map(TOKEN_PARTS.map((part, index) => [part, index]));
+const ANY_TOKEN_RE = new RegExp(TOKEN_PARTS.join('|'));
+const TOKEN_MARKER_RE = new RegExp(TOKEN_PARTS.map((part) => `(${part})`).join('|'), 'g');
+
+/**
+ * The token parts that a text holds. A file with one marker used to pay for
+ * every detailed token regex. Finding the markers first lets the detailed
+ * scan run only for the shapes that can be there.
+ */
+function tokenPartsIn(text) {
+  const parts = new Set();
+  TOKEN_MARKER_RE.lastIndex = 0;
+  let match = TOKEN_MARKER_RE.exec(text);
+  while (match !== null) {
+    const index = match.slice(1).findIndex((part) => part !== undefined);
+    if (index !== -1) parts.add(index);
+    if (parts.size === TOKEN_PARTS.length) break;
+    match = TOKEN_MARKER_RE.exec(text);
+  }
+  return parts;
+}
 
 /**
  * True when a source line is clearly a documentation placeholder rather than
@@ -562,8 +583,10 @@ function isBareKeyHeader(text, start, end, tail) {
 export function findTokenMatches(text) {
   const matches = [];
   if (!ANY_TOKEN_RE.test(text)) return matches;
+  const parts = tokenPartsIn(text);
   let tail = null;
-  for (const { kind, regex } of TOKEN_PATTERNS) {
+  for (const { kind, part, regex } of TOKEN_PATTERNS) {
+    if (!parts.has(TOKEN_PART_INDEX.get(part))) continue;
     regex.lastIndex = 0;
     let match = regex.exec(text);
     while (match !== null) {
