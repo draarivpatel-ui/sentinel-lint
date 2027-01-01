@@ -904,9 +904,11 @@ export async function run(argv, io = {}) {
  * Entry point used by bin/sentinel-lint.mjs.
  * @returns {Promise<void>}
  */
+const CLOSED_PIPE_CODES = new Set(['EPIPE', 'ENOTCONN', 'ERR_STREAM_DESTROYED', 'ERR_STREAM_WRITE_AFTER_END']);
+
 function ignoreClosedPipe(stream) {
   stream.on('error', (error) => {
-    if (error?.code !== 'EPIPE') throw error;
+    if (!CLOSED_PIPE_CODES.has(error?.code)) throw error;
   });
 }
 
