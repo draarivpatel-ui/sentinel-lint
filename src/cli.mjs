@@ -606,7 +606,7 @@ async function commandScan(options, io) {
     fixable,
     version: VERSION,
     quiet: options.quiet,
-    color: options.color ?? supportsColor(io.stdout, io.env),
+    color: options.color ?? ((options.output === null || options.output === '-') ? supportsColor(io.stdout, io.env) : false),
     failOn: threshold,
     recheck: {
       ...scanOptions(options, io),
