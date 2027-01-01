@@ -154,8 +154,12 @@ export function parseExtraArgs(input) {
     }
 
     if (value === null) {
+      const next = tokens[index + 1];
+      if (next !== undefined && next.startsWith('--')) {
+        throw new ActionInputError(`args option "--${name}" needs a value; write --${name}=${next} if that is the value`);
+      }
       index += 1;
-      value = tokens[index];
+      value = next;
     }
     if (value === undefined || value === '') {
       throw new ActionInputError(`args option "--${name}" needs a non-empty value`);
