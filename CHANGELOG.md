@@ -8,7 +8,7 @@ All notable changes to sentinel-lint are documented in this file. The format is 
 
 - In the GitHub Action, an `args` option that needs a value no longer takes a following `--` flag as that value. The step now fails with a usage error; write a value that starts with two dashes as `--name=value`.
 - A reader work limit that several rules report for the same file is listed once. Past 100 reasons, scan reports now count the rest, and JSON and SARIF carry `incompleteTruncated`. A merged entry no longer keeps the first rule's id.
-- A limit on following the outputs or environment writes of workflow steps now makes the scan incomplete, and shell reader limits found by `actions/expression-dataflow` name their workflow file.
+- A limit on following the outputs or environment writes of workflow steps now makes the scan incomplete, so the command and the Action end with exit code 4 when no finding reaches the threshold. Shell reader limits found by `actions/expression-dataflow` name their workflow file.
 - A Terraform `"${ }"` value made only of `true`, `false`, `!`, `&&`, `||` and parentheses, such as `"${!true}"`, is read as the boolean it gives, so some switched off settings are found for the first time.
 
 ## [0.23.0] - 2027-01-02
