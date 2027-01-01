@@ -1387,7 +1387,9 @@ const envFileInjection = defineRule({
       isClean: (value, scope) => isConstrained(value, constrained, scope),
       shellOf,
       // expression-dataflow reports the same reader diagnostics when it runs.
-      report: () => {},
+      report: (code, message) => {
+        if (code === 'workflow-output-work-limit') ctx.diagnostic?.(code, `${ctx.path}: ${message}`);
+      },
     });
     for (const { write, values, step, scope, offset } of envInjections) {
       const message = write.kind === 'block'

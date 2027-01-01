@@ -603,6 +603,11 @@ test('actions/expression-dataflow follows many outputs and says when the scripts
   assert.equal(limited?.message, `${WORKFLOW}: the scripts that write step outputs are too long together; the outputs of later steps were not followed`);
   assert.equal(long.complete, false);
   assert.ok(long.incomplete.some((entry) => entry.code === 'workflow-output-work-limit'));
+
+  const withoutDataflow = await scanTree(t, { [WORKFLOW]: makeYaml('ok '.repeat(20_000)) }, { config: { rules: { [RULE]: 'off' } } });
+  assert.equal(withoutDataflow.complete, false);
+  const forwarded = withoutDataflow.incomplete.find((entry) => entry.code === 'workflow-output-work-limit');
+  assert.equal(forwarded?.message, `${WORKFLOW}: the scripts that write step outputs are too long together; the outputs of later steps were not followed`);
 });
 
 test('actions/expression-dataflow handles arithmetic bitshifts, ANSI-C quoting and nested compound branches', async (t) => {
