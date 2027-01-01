@@ -100,7 +100,7 @@ function readPlaces(source, findings) {
   if (source.linkTarget !== undefined) wholeFile = 'the file is a symbolic link';
   else if (source.nonUtf8) wholeFile = 'the file is not valid UTF-8';
   // Editors and other YAML readers do not agree on these.
-  else if (/\r(?!\n)|[\u0085\u2028\u2029]/.test(text)) wholeFile = REASONS.lineBreaks;
+  else if (/\r(?!\n)|[\^E\u2028\u2029]/.test(text)) wholeFile = REASONS.lineBreaks;
   else if (yaml.errors.length > 0 || limited) wholeFile = 'the YAML of the file could not be read';
 
   const items = findings.map(({ file, line, column }) => {
@@ -242,6 +242,7 @@ export function formatPinJson(plan, result, { write, host, stats }) {
       complete: isPinComplete(plan, result),
       pinned: plan.fixed.length,
       left: plan.skipped.length,
+      ...((result.incompleteTruncated ?? 0) === 0 ? {} : { incompleteTruncated: result.incompleteTruncated }),
       ...(result.baseline === undefined ? {} : { known: knownLeftNotice(result, withCopies(result), RULE, 'pin').count }),
       ...(result.summary.omittedUnchanged === undefined ? {} : { omittedUnchanged: result.summary.omittedUnchanged }),
       files: plan.files.length,

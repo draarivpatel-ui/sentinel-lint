@@ -23,7 +23,7 @@ import { resolveRules, scan } from './engine.mjs';
 import { assertValidGlob } from './globs.mjs';
 import { formatReport, REPORTER_NAMES } from './reporters/index.mjs';
 import { BASELINE_NAME, firstFindings, nextStep } from './reporters/overview.mjs';
-import { formatOmissions, needsOverview } from './reporters/terminal.mjs';
+import { formatOmissions, needsOverview, supportsColor } from './reporters/terminal.mjs';
 import { readRepositoryName } from './repository-name.mjs';
 import { applyFixes, byPosition, FIXABLE_RULES, formatFixDiff, formatFixSummary, planFixes } from './fix.mjs';
 import { ApiSettingsError, createLookup, readApiSettings } from './github-refs.mjs';
@@ -606,7 +606,7 @@ async function commandScan(options, io) {
     fixable,
     version: VERSION,
     quiet: options.quiet,
-    color: options.color ?? undefined,
+    color: options.color ?? supportsColor(io.stdout, io.env),
     failOn: threshold,
     recheck: {
       ...scanOptions(options, io),
@@ -904,7 +904,15 @@ export async function run(argv, io = {}) {
  * Entry point used by bin/sentinel-lint.mjs.
  * @returns {Promise<void>}
  */
+function ignoreClosedPipe(stream) {
+  stream.on('error', (error) => {
+    if (error?.code !== 'EPIPE') throw error;
+  });
+}
+
 export async function main() {
+  ignoreClosedPipe(process.stdout);
+  ignoreClosedPipe(process.stderr);
   const code = await run(process.argv.slice(2));
   process.exitCode = code;
 }

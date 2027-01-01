@@ -5,6 +5,7 @@
  * sinks and a missing vulnerability disclosure policy.
  */
 
+import { matchesAnyGlob } from '../globs.mjs';
 import { defineRule } from '../rule-api.mjs';
 import {
   findTokenMatches,
@@ -1295,6 +1296,8 @@ const childProcessInjection = defineRule({
 
 const README_NAME_RE = /^readme(?:\.(?:md|markdown|mdown|mkd|rst|txt|adoc|asciidoc))?$/i;
 
+const POLICY_CANDIDATES = Object.freeze(['security.md', '.github/security.md', 'docs/security.md']);
+
 const missingSecurityPolicy = defineRule({
   id: 'repo/missing-security-policy',
   title: 'Repository has no SECURITY.md disclosure policy',
@@ -1306,7 +1309,13 @@ const missingSecurityPolicy = defineRule({
   fix: 'Add SECURITY.md at the repository root or in .github/ with a private reporting channel and an expected response window.',
   scope: 'repo',
   check(ctx) {
-    const candidates = new Set(['security.md', '.github/security.md', 'docs/security.md']);
+    const candidates = new Set(POLICY_CANDIDATES);
+    const include = Array.isArray(ctx.config?.include) ? ctx.config.include : [];
+    const exclude = Array.isArray(ctx.config?.exclude) ? ctx.config.exclude : [];
+    const allPlacesVisible = POLICY_CANDIDATES.every(
+      (candidate) => (include.length === 0 || matchesAnyGlob(candidate, include)) && !matchesAnyGlob(candidate, exclude),
+    );
+    if (ctx.paths.length === 0 || !allPlacesVisible) return [];
     const present = ctx.paths.some((filePath) => candidates.has(filePath.toLowerCase()));
     if (present) return [];
 
