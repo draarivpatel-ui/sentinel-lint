@@ -28,6 +28,7 @@ const INCOMPLETE_CODES = new Set([
   'rule-match-error',
   'invalid-finding',
   'workflow-parser-work-limit',
+  'workflow-output-work-limit',
   'shell-parser-work-limit',
   'shell-parser-depth-limit',
   'shell-parser-unread',
