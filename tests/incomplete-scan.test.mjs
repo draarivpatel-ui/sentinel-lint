@@ -460,6 +460,32 @@ test('a repeated work limit names each file once in every report', async (t) => 
   assert.deepEqual(sarifMessages, expected);
 });
 
+test('actions/expression-dataflow shell work limits name their workflow files', async (t) => {
+  const wideRun = `echo start;${'echo ok;'.repeat(8000)} echo $PR_TITLE`;
+  const workflow = [
+    'on: pull_request',
+    'permissions: {}',
+    'jobs:',
+    '  a:',
+    '    runs-on: ubuntu-latest',
+    '    steps:',
+    '      - env:',
+    '          PR_TITLE: ${{ github.event.pull_request.title }}',
+    '        run: |',
+    `          ${wideRun}`,
+    '',
+  ].join('\n');
+  const first = '.github/workflows/first.yml';
+  const second = '.github/workflows/second.yml';
+  const result = await scanTree(t, { [first]: workflow, [second]: workflow });
+  const expected = [
+    `${first}: shell parser work limit reached; later shell text was not analyzed`,
+    `${second}: shell parser work limit reached; later shell text was not analyzed`,
+  ];
+  assert.deepEqual(result.incomplete.filter((entry) => entry.code === 'shell-parser-work-limit').map((entry) => entry.message).sort(), expected);
+  assert.deepEqual(result.diagnostics.filter((entry) => entry.code === 'shell-parser-work-limit').map((entry) => entry.message).sort(), expected);
+});
+
 test('work-limit reasons are unique before report caps and say how many are missing', async (t) => {
   const text = LIMITED.compose['compose.yml'];
   const tree = {};
