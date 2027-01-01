@@ -68,6 +68,17 @@ test('repo/hardcoded-token still reports a lowercase GitLab shape without exampl
   assert.equal(byRule(result, 'repo/hardcoded-token').length, 1);
 });
 
+test('repo/hardcoded-token leaves documented sample token forms quiet', async (t) => {
+  const aws = ['AKIA', 'I44QH8DHB', 'EXAMPLE'].join('');
+  const github = `${['gh', 'p_'].join('')}${'exampletoken'.repeat(3)}`;
+  const slack = ['xoxb', '-YOUR-BOT', '-TOKEN'].join('');
+  const stripe = ['sk', '_live_', '51H', 'xxxx', 'xxxx', 'xxxx', 'xxxx', 'xxxx'].join('');
+  const result = await scanTree(t, {
+    'docs/samples.txt': `AWS=${aws}\nGITHUB=${github}\nSLACK=${slack}\nSTRIPE=${stripe}\n`,
+  });
+  assert.deepEqual(byRule(result, 'repo/hardcoded-token'), []);
+});
+
 test('repo/hardcoded-token flags a password in a root git remote address once', async (t) => {
   const password = `synthetic-password-${'123'}`;
   const result = await scanTree(t, {
