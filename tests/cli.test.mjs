@@ -103,6 +103,32 @@ test('--terminal is a shorthand for the terminal reporter', async (t) => {
   assert.equal(result.stdout.trimStart().startsWith('{'), false);
 });
 
+
+test('terminal color follows an interactive stream unless disabled', async (t) => {
+  const root = await makeTree(t, DIRTY_TREE);
+  const runWithTerminal = async (argv = [], env = {}) => {
+    const stdout = captureStream();
+    stdout.isTTY = true;
+    stdout.columns = 80;
+    stdout.rows = 24;
+    const stderr = captureStream();
+    const code = await run(['scan', '.', ...argv], { stdout, stderr, cwd: root, env });
+    return { code, stdout: stdout.text(), stderr: stderr.text() };
+  };
+
+  const colored = await runWithTerminal();
+  assert.equal(colored.code, EXIT_CODES.findings);
+  assert.match(colored.stdout, /\u001b\[31mERROR/);
+
+  const disabled = await runWithTerminal([], { NO_COLOR: '1' });
+  assert.equal(disabled.code, EXIT_CODES.findings);
+  assert.doesNotMatch(disabled.stdout, /\u001b\[/);
+
+  const forcedOff = await runWithTerminal(['--no-color']);
+  assert.equal(forcedOff.code, EXIT_CODES.findings);
+  assert.doesNotMatch(forcedOff.stdout, /\u001b\[/);
+});
+
 test('--format json writes a parseable report and a stderr summary', async (t) => {
   const root = await makeTree(t, DIRTY_TREE);
   const result = await runCli(['scan', '.', '--format', 'json'], root);
