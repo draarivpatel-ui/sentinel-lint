@@ -516,6 +516,30 @@ test('work-limit reasons are unique before report caps and say how many are miss
   assert.match(summary, /- 140 more/);
 });
 
+test('a workflow output work limit exits as an incomplete scan', async (t) => {
+  const writes = Array.from({ length: 520 }, (_, index) => `          echo "k${index}=$B" >> "$GITHUB_OUTPUT"`);
+  const workflow = [
+    'on: pull_request',
+    'permissions: {}',
+    'jobs:',
+    '  a:',
+    '    runs-on: ubuntu-latest',
+    '    steps:',
+    '      - id: t',
+    '        env:',
+    '          B: ${{ github.event.pull_request.title }}',
+    '        run: |',
+    ...writes,
+    `          echo ${'ok '.repeat(20_000)}`,
+    '      - run: echo ${{ steps.t.outputs.k519 }}',
+    '',
+  ].join('\n');
+  const root = await makeTree(t, { [WORKFLOW]: workflow });
+  const result = await cli(['scan', '.'], root);
+  assert.equal(result.code, EXIT_CODES.incomplete);
+  assert.match(result.stderr, /workflow-output-work-limit/);
+});
+
 test('SARIF retains incomplete reasons when warnings fill the diagnostic limit', async (t) => {
   const rule = defineRule({
     id: 'demo/example',
