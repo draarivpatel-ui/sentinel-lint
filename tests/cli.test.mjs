@@ -148,6 +148,19 @@ test('terminal color follows an interactive stream unless disabled', async (t) =
   assert.doesNotMatch(forcedOff.stdout, /\u001b\[/);
 });
 
+test('automatic terminal color stays out of report files', async (t) => {
+  const root = await makeTree(t, DIRTY_TREE);
+  const stdout = captureStream();
+  stdout.isTTY = true;
+  stdout.columns = 100;
+  stdout.rows = 30;
+  const stderr = captureStream();
+  const code = await run(['scan', '.', '--output', 'terminal-report.txt'], { stdout, stderr, cwd: root });
+  assert.equal(code, EXIT_CODES.findings);
+  const report = await readFile(path.join(root, 'terminal-report.txt'), 'utf8');
+  assert.doesNotMatch(report, /\u001b\[/);
+});
+
 test('--format json writes a parseable report and a stderr summary', async (t) => {
   const root = await makeTree(t, DIRTY_TREE);
   const result = await runCli(['scan', '.', '--format', 'json'], root);
