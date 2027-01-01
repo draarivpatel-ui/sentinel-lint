@@ -533,10 +533,10 @@ test('a workflow output work limit exits as an incomplete scan', async (t) => {
     `          echo ${'ok '.repeat(20_000)}`,
     '',
   ].join('\n');
-  const root = await makeTree(t, { [WORKFLOW]: workflow });
+  const root = await makeTree(t, { ...POLICY, [WORKFLOW]: workflow });
   const result = await cli(['scan', '.'], root);
   assert.equal(result.code, EXIT_CODES.incomplete);
-  assert.match(result.stderr, /workflow-output-work-limit/);
+  assert.match(result.stdout, /workflow-output-work-limit/);
 });
 
 test('SARIF retains incomplete reasons when warnings fill the diagnostic limit', async (t) => {
