@@ -356,7 +356,7 @@ const expressionDataflow = defineRule({
       file: ctx.path,
       isClean: (value, scope) => isConstrained(value, constrainedInputs, scope),
       shellOf,
-      report: (code, message) => ctx.diagnostic?.(code, message),
+      report: (code, message) => ctx.diagnostic?.(code, `${ctx.path}: ${message}`),
     });
     const seenOutputs = new Map();
 
@@ -416,7 +416,7 @@ const expressionDataflow = defineRule({
       const source = step.run.source;
       const analysis = analyzeStep(step, step.run.text, tainted.map((entry) => entry.name));
       for (const diagnostic of analysis.diagnostics) {
-        ctx.diagnostic?.(diagnostic.code, diagnostic.message);
+        ctx.diagnostic?.(diagnostic.code, `${ctx.path}: ${diagnostic.message}`);
       }
       if (analysis.events.length === 0) continue;
 
@@ -1387,7 +1387,9 @@ const envFileInjection = defineRule({
       isClean: (value, scope) => isConstrained(value, constrained, scope),
       shellOf,
       // expression-dataflow reports the same reader diagnostics when it runs.
-      report: () => {},
+      report: (code, message) => {
+        if (code === 'workflow-output-work-limit') ctx.diagnostic?.(code, `${ctx.path}: ${message}`);
+      },
     });
     for (const { write, values, step, scope, offset } of envInjections) {
       const message = write.kind === 'block'

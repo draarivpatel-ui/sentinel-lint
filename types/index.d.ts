@@ -271,6 +271,8 @@ export interface ScanResult {
   complete: boolean;
   /** The first 100 reasons why the scan is incomplete. */
   incomplete: Diagnostic[];
+  /** How many further incomplete reasons were not listed. */
+  incompleteTruncated: number;
   stats: ScanStats;
   summary: ScanSummary;
   rules: Rule[];

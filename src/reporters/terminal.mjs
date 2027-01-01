@@ -274,12 +274,14 @@ export function formatTerminal(result, options = {}) {
   if (!quiet && large !== null) out.push(`${large.message}`);
 
   const incomplete = result.incomplete ?? [];
-  if (incomplete.length > 0) {
-    out.push(paint(color, ANSI.red, `INCOMPLETE SCAN: ${incomplete.length} ${plural(incomplete.length, 'part')} of this repository could not be checked`));
-    for (const reason of incomplete.slice(0, quiet ? 3 : 10)) {
+  const incompleteTotal = incomplete.length + (result.incompleteTruncated ?? 0);
+  if (incompleteTotal > 0) {
+    out.push(paint(color, ANSI.red, `INCOMPLETE SCAN: ${incompleteTotal} ${plural(incompleteTotal, 'part')} of this repository could not be checked`));
+    const shown = Math.min(incomplete.length, quiet ? 3 : 10);
+    for (const reason of incomplete.slice(0, shown)) {
       out.push(`  ${clean(reason.code)}: ${clean(reason.message)}`);
     }
-    if (incomplete.length > (quiet ? 3 : 10)) out.push(`  ... ${incomplete.length - (quiet ? 3 : 10)} more`);
+    if (incompleteTotal > shown) out.push(`  ... ${incompleteTotal - shown} more`);
   }
 
   const listed = new Set(incomplete.map((reason) => `${reason.code}|${reason.message}`));

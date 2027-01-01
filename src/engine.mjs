@@ -28,6 +28,7 @@ const INCOMPLETE_CODES = new Set([
   'rule-match-error',
   'invalid-finding',
   'workflow-parser-work-limit',
+  'workflow-output-work-limit',
   'shell-parser-work-limit',
   'shell-parser-depth-limit',
   'shell-parser-unread',
@@ -50,6 +51,16 @@ const FINDING_BYTES = 2500;
 // Lines of files that were split, in characters of text.
 const LINES_CACHE_CHARACTERS = 32_000_000;
 const RELATED_KIND_PATTERN = /^[a-z0-9/-]+$/;
+const WORK_LIMIT_SUFFIX = '-work-limit';
+
+function isWorkLimitDiagnostic(entry) {
+  return typeof entry.code === 'string' && entry.code.endsWith(WORK_LIMIT_SUFFIX);
+}
+
+/** Repeat copies of one reader limit do not take report places only because several rules use the reader. */
+function diagnosticDedupeKey(entry) {
+  return `${entry.code}|${isWorkLimitDiagnostic(entry) ? '' : (entry.ruleId ?? '')}|${entry.message}`;
+}
 
 function normalizeRepoRelative(filePath) {
   if (typeof filePath !== 'string' || filePath.length === 0) return null;
@@ -141,20 +152,34 @@ export async function scan(options = {}) {
 
   const { rules: enabledRules, diagnostics: ruleDiagnostics } = resolveRules(inputRules, config);
   const diagnostics = [...walked.diagnostics.map(({ incomplete: _missing, ...entry }) => entry), ...ruleDiagnostics].slice(0, MAX_DIAGNOSTICS);
-  const diagnosticKeys = new Set(diagnostics.map((entry) => `${entry.code}|${entry.ruleId ?? ''}|${entry.message}`));
+  const diagnosticKeys = new Map(diagnostics.map((entry) => [diagnosticDedupeKey(entry), entry]));
   let truncatedDiagnostics = walked.diagnostics.length + ruleDiagnostics.length - diagnostics.length;
   const incomplete = [];
+  const incompleteKeys = new Map();
+  let incompleteTruncated = 0;
   for (const entry of walked.diagnostics) noteIncomplete(entry);
 
   function noteIncomplete({ incomplete: missing, ...entry }) {
     if (missing !== true && !INCOMPLETE_CODES.has(entry.code)) return;
+    const key = diagnosticDedupeKey(entry);
+    if (incompleteKeys.has(key)) return;
+    incompleteKeys.set(key, entry);
     if (incomplete.length < MAX_INCOMPLETE_REASONS) incomplete.push(entry);
+    else incompleteTruncated += 1;
   }
 
   function pushDiagnostic(entry) {
-    const key = `${entry.code}|${entry.ruleId ?? ''}|${entry.message}`;
-    if (diagnosticKeys.has(key)) return;
-    diagnosticKeys.add(key);
+    const key = diagnosticDedupeKey(entry);
+    const first = diagnosticKeys.get(key);
+    if (first !== undefined) {
+      if (isWorkLimitDiagnostic(entry) && first.ruleId !== undefined && first.ruleId !== entry.ruleId) {
+        delete first.ruleId;
+        const incompleteEntry = incompleteKeys.get(key);
+        if (incompleteEntry !== undefined) delete incompleteEntry.ruleId;
+      }
+      return;
+    }
+    diagnosticKeys.set(key, entry);
     noteIncomplete(entry);
     if (diagnostics.length >= MAX_DIAGNOSTICS) {
       truncatedDiagnostics += 1;
@@ -591,7 +616,10 @@ export async function scan(options = {}) {
     };
     diagnostics.unshift(reason);
     incomplete.unshift(reason);
-    if (incomplete.length > MAX_INCOMPLETE_REASONS) incomplete.pop();
+    if (incomplete.length > MAX_INCOMPLETE_REASONS) {
+      incomplete.pop();
+      incompleteTruncated += 1;
+    }
     if (diagnostics.length > MAX_DIAGNOSTICS) {
       diagnostics.pop();
       truncatedDiagnostics += 1;
@@ -620,6 +648,7 @@ export async function scan(options = {}) {
     diagnosticsTruncated: truncatedDiagnostics,
     complete: incomplete.length === 0,
     incomplete,
+    incompleteTruncated,
     stats: { ...walked.stats, ...stats },
     summary: {
       filesScanned: walked.stats.filesScanned,

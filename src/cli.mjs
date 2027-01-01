@@ -409,11 +409,13 @@ export function exitCodeFor(result, threshold) {
 
 /** Text for stderr that names what a scan could not check. */
 export function incompleteNotice(result, limit = 10) {
-  const lines = [`sentinel-lint: scan incomplete, ${result.incomplete.length} ${result.incomplete.length === 1 ? 'part' : 'parts'} could not be checked:`];
-  for (const reason of result.incomplete.slice(0, limit)) {
+  const total = result.incomplete.length + (result.incompleteTruncated ?? 0);
+  const lines = [`sentinel-lint: scan incomplete, ${total} ${total === 1 ? 'part' : 'parts'} could not be checked:`];
+  const shown = Math.min(result.incomplete.length, limit);
+  for (const reason of result.incomplete.slice(0, shown)) {
     lines.push(`sentinel-lint:   ${singleLine(reason.code)}: ${singleLine(reason.message)}`);
   }
-  if (result.incomplete.length > limit) lines.push(`sentinel-lint:   ... ${result.incomplete.length - limit} more`);
+  if (total > shown) lines.push(`sentinel-lint:   ... ${total - shown} more`);
   return `${lines.join('\n')}\n`;
 }
 

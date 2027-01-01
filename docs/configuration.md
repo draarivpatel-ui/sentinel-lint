@@ -223,11 +223,15 @@ A scan is incomplete when a finding could be missing:
 - a file with more findings of one rule than the rule lists. That is 50 for tokens and hidden characters and 100 for some other rules
 - a workflow script with text from outside in which a quote or a command substitution never closes, or with a here-document ending that shells read in different ways
 - a file that goes over a work limit, for example one that repeats a large block through YAML aliases or holds many quotes or lists that never close. For workflows there is also a limit on what all files of a scan together repeat through aliases. The container secret rule has its own limit for long paths, copies between stages and more than 1000 writes of secret data or file removals in one `RUN`
+- a workflow or action file in which the scripts that write step outputs or env values, with text from outside in reach, are over 50,000 characters together. No setting raises this limit. Move lines that write no output or env value into other steps, or split the workflow
 
-The result retains up to 100 incomplete reasons. The CLI notice, agent report
-and Action summary show the first 10 and count the rest. `summary.complete` is
-`false` in JSON and `executionSuccessful` is `false` in SARIF. To get a complete scan, raise the
-limit or put paths that you do not want to check into `exclude`. Files that
+The result retains up to 100 incomplete reasons. The CLI notice, terminal
+report, agent report and Action summary show the first 10 (3 with `--quiet`) and count the rest.
+JSON carries the number of unlisted reasons in `summary.incompleteTruncated`,
+and SARIF carries it in the invocation property `incompleteTruncated`.
+`summary.complete` is `false` in JSON and `executionSuccessful` is `false` in
+SARIF. To get a complete scan, follow the advice of the reason, raise the limit
+when one is named, or put paths that you do not want to check into `exclude`. Files that
 are excluded, binary files and other large files do not make a scan incomplete.
 
 Security relevant files are read before all others, so `maxFiles` never hides
