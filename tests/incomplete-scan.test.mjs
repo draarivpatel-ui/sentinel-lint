@@ -531,7 +531,6 @@ test('a workflow output work limit exits as an incomplete scan', async (t) => {
     '        run: |',
     ...writes,
     `          echo ${'ok '.repeat(20_000)}`,
-    '      - run: echo ${{ steps.t.outputs.k519 }}',
     '',
   ].join('\n');
   const root = await makeTree(t, { [WORKFLOW]: workflow });
