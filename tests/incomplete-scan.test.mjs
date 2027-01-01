@@ -438,6 +438,51 @@ for (const [name, tree] of Object.entries(LIMITED)) {
   });
 }
 
+function occurrences(text, needle) {
+  return text.split(needle).length - 1;
+}
+
+test('a repeated work limit names each file once in every report', async (t) => {
+  const text = LIMITED.compose['compose.yml'];
+  const result = await scanTree(t, { 'a/compose.yml': text, 'b/compose.yml': text });
+  const expected = [
+    'a/compose.yml: YAML reader limit reached; later content was not analyzed',
+    'b/compose.yml: YAML reader limit reached; later content was not analyzed',
+  ];
+  assert.deepEqual(result.incomplete.map((entry) => entry.message).sort(), expected);
+  assert.deepEqual(result.diagnostics.filter((entry) => entry.code === 'yaml-work-limit').map((entry) => entry.message).sort(), expected);
+  for (const message of expected) assert.equal(occurrences(formatTerminal(result), message), 1, message);
+  const json = JSON.parse(formatJson(result));
+  assert.deepEqual(json.incomplete.map((entry) => entry.message).sort(), expected);
+  assert.deepEqual(json.diagnostics.filter((entry) => entry.code === 'yaml-work-limit').map((entry) => entry.message).sort(), expected);
+  const notifications = JSON.parse(formatSarif(result)).runs[0].invocations[0].toolExecutionNotifications;
+  const sarifMessages = notifications.filter((entry) => entry.descriptor.id === 'yaml-work-limit').map((entry) => entry.message.text).sort();
+  assert.deepEqual(sarifMessages, expected);
+});
+
+test('work-limit reasons are unique before report caps and say how many are missing', async (t) => {
+  const text = LIMITED.compose['compose.yml'];
+  const tree = {};
+  for (let index = 0; index < 150; index += 1) tree[`c${String(index).padStart(3, '0')}/compose.yml`] = text;
+  const result = await scanTree(t, tree);
+  const reasons = result.incomplete.filter((entry) => entry.code === 'yaml-work-limit');
+  assert.equal(reasons.length, 100);
+  assert.equal(result.incompleteTruncated, 50);
+  assert.equal(new Set(reasons.map((entry) => entry.message)).size, reasons.length);
+  assert.ok(reasons.every((entry) => /^c\d{3}\/compose\.yml: YAML reader limit reached/.test(entry.message)));
+
+  const terminal = formatTerminal(result);
+  assert.match(terminal, /INCOMPLETE SCAN: 150 parts of this repository could not be checked/);
+  assert.match(terminal, /\.\.\. 140 more/);
+  const json = JSON.parse(formatJson(result));
+  assert.equal(json.incomplete.length, 100);
+  assert.equal(json.summary.incompleteTruncated, 50);
+  const sarif = JSON.parse(formatSarif(result));
+  const [invocation] = sarif.runs[0].invocations;
+  assert.equal(invocation.executionSuccessful, false);
+  assert.equal(invocation.properties.incompleteTruncated, 50);
+});
+
 test('SARIF retains incomplete reasons when warnings fill the diagnostic limit', async (t) => {
   const rule = defineRule({
     id: 'demo/example',

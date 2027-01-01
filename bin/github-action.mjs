@@ -342,10 +342,12 @@ export function buildStepSummary(result, inputs, exitCode, repository) {
   ];
 
   const incomplete = result.incomplete ?? [];
-  if (incomplete.length > 0) {
+  const incompleteTotal = incomplete.length + (result.incompleteTruncated ?? 0);
+  if (incompleteTotal > 0) {
     lines.push('**The scan is incomplete. This is not a pass.**', '');
-    for (const reason of incomplete.slice(0, 10)) lines.push(`- ${escapeSummaryCell(reason.code)}: ${escapeSummaryCell(reason.message)}`);
-    if (incomplete.length > 10) lines.push(`- ${incomplete.length - 10} more`);
+    const shown = Math.min(incomplete.length, 10);
+    for (const reason of incomplete.slice(0, shown)) lines.push(`- ${escapeSummaryCell(reason.code)}: ${escapeSummaryCell(reason.message)}`);
+    if (incompleteTotal > shown) lines.push(`- ${incompleteTotal - shown} more`);
     lines.push('');
   }
 
