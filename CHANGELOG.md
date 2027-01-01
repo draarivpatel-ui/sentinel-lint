@@ -6,6 +6,10 @@ All notable changes to sentinel-lint are documented in this file. The format is 
 
 ### Fixed
 
+- The terminal report uses color on an interactive terminal unless color is turned off.
+- `pin --json` counts incomplete entries that did not fit in the report.
+- A missing SECURITY.md is still reported when include or exclude hides the places where it could exist, while an existing excluded policy counts.
+- A pipe that closes early no longer prints an internal stack, and scan keeps its exit code.
 - In the GitHub Action, an `args` option that needs a value no longer takes a following `--` flag as that value. The step now fails with a usage error; write a value that starts with two dashes as `--name=value`.
 - A reader work limit that several rules report for the same file is listed once. Past 100 reasons, scan reports now count the rest, and JSON and SARIF carry `incompleteTruncated`. A merged entry no longer keeps the first rule's id.
 - A limit on following the outputs or environment writes of workflow steps now makes the scan incomplete, so the command and the Action end with exit code 4 when no finding reaches the threshold. Shell reader limits found by `actions/expression-dataflow` name their workflow file.
