@@ -603,27 +603,14 @@ export async function walkRepository(root, options = {}) {
   }
 
   async function policyExists(relative) {
-    const names = relative.split('/');
-    let directory = resolvedRoot;
-    for (const [index, name] of names.entries()) {
-      let entries;
-      try {
-        entries = await fs.readdir(directory, { withFileTypes: true });
-      } catch {
-        return false;
-      }
-      const entry = entries.find(({ name: entryName }) => entryName.toLowerCase() === name);
-      if (entry === undefined) return false;
-      const absolute = path.join(directory, entry.name);
+    const upper = `${relative.slice(0, -'security.md'.length)}SECURITY.md`;
+    for (const probe of new Set([relative, upper])) {
+      const absolute = path.join(resolvedRoot, ...probe.split('/'));
       try {
         const real = await fs.realpath(absolute);
-        if (!inside(resolvedRoot, real)) return false;
-        const stat = await fs.stat(real);
-        if (index === names.length - 1) return stat.isFile();
-        if (!stat.isDirectory()) return false;
-        directory = real;
+        if (inside(resolvedRoot, real) && (await fs.stat(real)).isFile()) return true;
       } catch {
-        return false;
+        // Try the other spelling.
       }
     }
     return false;
