@@ -35,6 +35,10 @@ commas are accepted.
 }
 ```
 
+`failOn: "warning"`, an empty `include`, the booleans as shown and the two numeric
+limits are the defaults. The entries in `exclude`, `fileTypes`, `rules`,
+`plugins` and the trusted lists are examples, not defaults.
+
 Rule values are `info`, `warning`, `error`, `critical` or `off`. Unknown rule
 ids and unknown top level keys produce diagnostics instead of being ignored
 silently. Both `scan` and `rules` print configuration warnings to standard

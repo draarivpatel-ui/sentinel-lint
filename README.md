@@ -240,6 +240,10 @@ sentinel-lint rules                                    # list active rules
 sentinel-lint init .                                   # write .sentinelrc.json
 ```
 
+`--terminal` selects the human report explicitly, and `--color` or `--no-color`
+overrides automatic color. `--help` prints every option, `--version` prints the
+version, and `init` overwrites an existing file only with `--force`.
+
 A [baseline](docs/configuration.md#baseline) lets a project adopt the scanner
 without fixing every old finding first. A pull request can edit a baseline
 that sits inside the scanned folder, so review changes to it.
