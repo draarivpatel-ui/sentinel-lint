@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { readFile, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { EXIT_CODES, UsageError, parseArgv, run } from '../src/cli.mjs';
 import { formatReport } from '../src/reporters/index.mjs';
 import { RULE_COUNT } from '../src/rules/index.mjs';
@@ -70,6 +73,22 @@ test('a clean repository exits zero', async (t) => {
   const result = await runCli(['scan', '.'], root);
   assert.equal(result.code, EXIT_CODES.ok);
   assert.match(result.stdout, /no findings/);
+});
+
+
+test('a stdout pipe that closes early does not print an EPIPE stack', async (t) => {
+  const root = await makeTree(t, DIRTY_TREE);
+  const bin = fileURLToPath(new URL('../bin/sentinel-lint.mjs', import.meta.url));
+  const child = spawn(process.execPath, [bin, 'scan', '.', '--sarif'], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
+  let stderr = '';
+  child.stderr.on('data', (chunk) => {
+    stderr += chunk;
+  });
+  await once(child.stdout, 'data');
+  child.stdout.destroy();
+  const [code] = await once(child, 'close');
+  assert.equal(code, EXIT_CODES.findings);
+  assert.doesNotMatch(stderr, /EPIPE|node:events/);
 });
 
 test('a repository with an error finding exits one', async (t) => {
@@ -276,6 +295,20 @@ test('malformed command line globs are usage errors even in an empty folder', as
     assert.match(result.stderr, new RegExp(`${option}.*invalid glob`));
     assert.equal(result.stdout, '');
   }
+});
+
+test('an included file list does not claim that an existing policy is missing', async (t) => {
+  const root = await makeTree(t, DIRTY_TREE);
+  const result = await runCli(['scan', '.', '--include', '**/*.js'], root);
+  assert.equal(result.code, EXIT_CODES.findings);
+  assert.doesNotMatch(result.stdout, /repo\/missing-security-policy/);
+});
+
+test('a folder with nothing to check has no findings', async (t) => {
+  const root = await makeTempDir(t);
+  const result = await runCli(['scan', '.'], root);
+  assert.equal(result.code, EXIT_CODES.ok);
+  assert.match(result.stdout, /0 files scanned, no findings/);
 });
 
 test('an unknown format is rejected', async (t) => {
