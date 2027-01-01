@@ -547,6 +547,7 @@ export async function scan(options = {}) {
         workflowsRead: walked.workflowsRead,
         unscanned,
         paths: repositoryPaths,
+        policyFiles: walked.policyFiles,
         read: readRepositoryFile,
         report: () => {},
       };

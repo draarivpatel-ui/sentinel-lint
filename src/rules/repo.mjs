@@ -5,7 +5,6 @@
  * sinks and a missing vulnerability disclosure policy.
  */
 
-import { matchesAnyGlob } from '../globs.mjs';
 import { defineRule } from '../rule-api.mjs';
 import {
   findTokenMatches,
@@ -1309,15 +1308,9 @@ const missingSecurityPolicy = defineRule({
   fix: 'Add SECURITY.md at the repository root or in .github/ with a private reporting channel and an expected response window.',
   scope: 'repo',
   check(ctx) {
-    const candidates = new Set(POLICY_CANDIDATES);
-    const include = Array.isArray(ctx.config?.include) ? ctx.config.include : [];
-    const exclude = Array.isArray(ctx.config?.exclude) ? ctx.config.exclude : [];
-    const allPlacesVisible = POLICY_CANDIDATES.every(
-      (candidate) => (include.length === 0 || matchesAnyGlob(candidate, include)) && !matchesAnyGlob(candidate, exclude),
-    );
-    if (ctx.paths.length === 0 || !allPlacesVisible) return [];
-    const present = ctx.paths.some((filePath) => candidates.has(filePath.toLowerCase()));
-    if (present) return [];
+    const policyFiles = new Set((ctx.policyFiles ?? []).map((filePath) => filePath.toLowerCase()));
+    if (ctx.paths.length === 0 && policyFiles.size === 0) return [];
+    if (POLICY_CANDIDATES.some((candidate) => policyFiles.has(candidate))) return [];
 
     const readme = ctx.paths.find((filePath) => README_NAME_RE.test(filePath));
     return [
