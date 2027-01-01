@@ -451,6 +451,8 @@ test('a repeated work limit names each file once in every report', async (t) => 
   ];
   assert.deepEqual(result.incomplete.map((entry) => entry.message).sort(), expected);
   assert.deepEqual(result.diagnostics.filter((entry) => entry.code === 'yaml-work-limit').map((entry) => entry.message).sort(), expected);
+  assert.ok(result.incomplete.filter((entry) => entry.code === 'yaml-work-limit').every((entry) => entry.ruleId === undefined));
+  assert.ok(result.diagnostics.filter((entry) => entry.code === 'yaml-work-limit').every((entry) => entry.ruleId === undefined));
   for (const message of expected) assert.equal(occurrences(formatTerminal(result), message), 1, message);
   const json = JSON.parse(formatJson(result));
   assert.deepEqual(json.incomplete.map((entry) => entry.message).sort(), expected);
