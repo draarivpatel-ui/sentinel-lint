@@ -900,18 +900,21 @@ export async function run(argv, io = {}) {
   }
 }
 
-/**
- * Entry point used by bin/sentinel-lint.mjs.
- * @returns {Promise<void>}
- */
 const CLOSED_PIPE_CODES = new Set(['EPIPE', 'ENOTCONN', 'ERR_STREAM_DESTROYED', 'ERR_STREAM_WRITE_AFTER_END']);
+const closedPipeStreams = new WeakSet();
 
 function ignoreClosedPipe(stream) {
+  if (closedPipeStreams.has(stream)) return;
+  closedPipeStreams.add(stream);
   stream.on('error', (error) => {
     if (!CLOSED_PIPE_CODES.has(error?.code)) throw error;
   });
 }
 
+/**
+ * Entry point used by bin/sentinel-lint.mjs.
+ * @returns {Promise<void>}
+ */
 export async function main() {
   ignoreClosedPipe(process.stdout);
   ignoreClosedPipe(process.stderr);

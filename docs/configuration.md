@@ -476,7 +476,7 @@ a row stops the run. To check pins in CI,
 `--format json` lists `pinned` with `file`, `line`, `column`, `uses`, `kind`, `commit` and
 `version`, and `left` with a `code` and a `reason`. The codes are `branch`, `not-found`,
 `no-ref`, `not-literal`, `needs-tag`, `not-editable`, `not-written`, `lookup-failed` and
-`not-looked-up`.
+`not-looked-up`. `summary.incompleteTruncated`, present only when not zero, counts the incomplete reasons past the first 100.
 
 ## Baseline
 

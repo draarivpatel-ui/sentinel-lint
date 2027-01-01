@@ -4,15 +4,18 @@ All notable changes to sentinel-lint are documented in this file. The format is 
 
 ## [Unreleased]
 
+### Changed
+
+- The terminal report now uses color on an interactive terminal, and in a pipe with `FORCE_COLOR=1`. `NO_COLOR` or `--no-color` turns it off. Report files, JSON, SARIF and the agent report get no automatic color.
+- A limit on following the outputs or environment writes of workflow steps now makes the scan incomplete, so the command and the Action end with exit code 4 when no finding reaches the threshold.
+
 ### Fixed
 
-- The terminal report uses color on an interactive terminal unless color is turned off.
-- `pin --json` counts incomplete entries that did not fit in the report.
-- A missing SECURITY.md is still reported when include or exclude hides the places where it could exist, while an existing excluded policy counts.
-- A pipe that closes early no longer prints an internal stack, and scan keeps its exit code.
-- In the GitHub Action, an `args` option that needs a value no longer takes a following `--` flag as that value. The step now fails with a usage error; write a value that starts with two dashes as `--name=value`.
-- A reader work limit that several rules report for the same file is listed once. Past 100 reasons, scan reports now count the rest, and JSON and SARIF carry `incompleteTruncated`. A merged entry no longer keeps the first rule's id.
-- A limit on following the outputs or environment writes of workflow steps now makes the scan incomplete, so the command and the Action end with exit code 4 when no finding reaches the threshold. Shell reader limits found by `actions/expression-dataflow` name their workflow file.
+- A `SECURITY.md` that exists is no longer reported as missing when it is excluded, not included, or a link to a file inside the repository, or when you scan the `.github` folder.
+- A reader work limit that several rules report for the same file is listed once, without a rule id. Shell reader limits from `actions/expression-dataflow` name their workflow file.
+- Past 100 incomplete reasons, reports now count the rest. JSON, including `pin --format json`, and SARIF carry `incompleteTruncated`.
+- Closing the output pipe early, as `| head` can, no longer prints an internal stack, and the command keeps its own exit code.
+- In the GitHub Action, an `args` option that needs a value no longer takes a following `--` flag as that value. The step fails with a usage error. Write a value that starts with two dashes as `--name=value`.
 - A Terraform `"${ }"` value made only of `true`, `false`, `!`, `&&`, `||` and parentheses, such as `"${!true}"`, is read as the boolean it gives, so some switched off settings are found for the first time.
 
 ## [0.23.0] - 2027-01-02

@@ -1309,7 +1309,6 @@ const missingSecurityPolicy = defineRule({
   scope: 'repo',
   check(ctx) {
     const policyFiles = new Set((ctx.policyFiles ?? []).map((filePath) => filePath.toLowerCase()));
-    if (ctx.paths.length === 0 && policyFiles.size === 0) return [];
     if (POLICY_CANDIDATES.some((candidate) => policyFiles.has(candidate))) return [];
 
     const readme = ctx.paths.find((filePath) => README_NAME_RE.test(filePath));

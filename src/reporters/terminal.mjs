@@ -130,6 +130,7 @@ export function formatOmissions({ omittedUnchanged, omittedRepository = 0 }) {
 export function supportsColor(stream = process.stdout, env = process.env) {
   if (env.NO_COLOR !== undefined && env.NO_COLOR !== '') return false;
   if (env.FORCE_COLOR === '1') return true;
+  if (env.FORCE_COLOR === '0' || env.TERM === 'dumb') return false;
   return Boolean(stream && stream.isTTY);
 }
 
