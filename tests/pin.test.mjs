@@ -6,6 +6,7 @@ import { chmod, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EXIT_CODES, parseArgv, run, UsageError } from '../src/cli.mjs';
+import { formatPinJson } from '../src/pin.mjs';
 import { captureStream, makeTree } from './helpers.mjs';
 
 const FILE = '.github/workflows/ci.yml';
@@ -338,6 +339,24 @@ test('--format json lists what was pinned and what was left', async (t) => {
   assert.deepEqual(report.summary, { written: false, complete: true, pinned: 1, left: 1, files: 1, host: 'api.github.com', requests: 3 });
   assert.deepEqual(report.pinned, [{ file: FILE, line: 7, column: 15, uses: 'octo/build@v4', kind: 'tag', commit: sha(1), version: 'v4.2.2' }]);
   assert.deepEqual([report.reportVersion, report.left[0].code, report.left[0].uses, report.incomplete], [1, 'branch', 'octo/both@main', []]);
+});
+
+
+test('pin json counts incomplete entries that were not listed', () => {
+  const incomplete = Array.from({ length: 100 }, (_, index) => ({ code: 'reader-limit', message: `part ${index} was not read` }));
+  const result = {
+    complete: false,
+    findings: [],
+    incomplete,
+    incompleteTruncated: 7,
+    summary: {},
+  };
+  const report = JSON.parse(formatPinJson({ files: [], fixed: [], skipped: [] }, result, {
+    write: false,
+    host: 'api.github.com',
+    stats: { requests: 0 },
+  }));
+  assert.equal(report.summary.incompleteTruncated, 7);
 });
 
 test('files are written like --fix writes them', async (t) => {
