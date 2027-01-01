@@ -317,6 +317,33 @@ test('an included file list does not claim that an existing policy is missing', 
   assert.doesNotMatch(result.stdout, /repo\/missing-security-policy/);
 });
 
+test('excluding docs does not hide a missing policy', async (t) => {
+  const root = await makeTree(t, {
+    'src/app.js': 'eval("x");\n',
+    'docs/readme.md': '# docs\n',
+  });
+  const result = await runCli(['scan', '.', '--exclude', 'docs/**'], root);
+  assert.equal(result.code, EXIT_CODES.findings);
+  assert.match(result.stdout, /repo\/missing-security-policy/);
+});
+
+test('an excluded disclosure policy still counts', async (t) => {
+  const root = await makeTree(t, {
+    'src/app.js': 'eval("x");\n',
+    'docs/SECURITY.md': '# Security\n',
+  });
+  const result = await runCli(['scan', '.', '--exclude', 'docs/**'], root);
+  assert.equal(result.code, EXIT_CODES.findings);
+  assert.doesNotMatch(result.stdout, /repo\/missing-security-policy/);
+});
+
+test('an include list does not hide a missing policy', async (t) => {
+  const root = await makeTree(t, { 'src/app.js': 'eval("x");\n' });
+  const result = await runCli(['scan', '.', '--include', '**/*.js'], root);
+  assert.equal(result.code, EXIT_CODES.findings);
+  assert.match(result.stdout, /repo\/missing-security-policy/);
+});
+
 test('a folder with nothing to check has no findings', async (t) => {
   const root = await makeTempDir(t);
   const result = await runCli(['scan', '.'], root);
