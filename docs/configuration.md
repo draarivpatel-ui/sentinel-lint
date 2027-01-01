@@ -224,9 +224,12 @@ A scan is incomplete when a finding could be missing:
 - a workflow script with text from outside in which a quote or a command substitution never closes, or with a here-document ending that shells read in different ways
 - a file that goes over a work limit, for example one that repeats a large block through YAML aliases or holds many quotes or lists that never close. For workflows there is also a limit on what all files of a scan together repeat through aliases. The container secret rule has its own limit for long paths, copies between stages and more than 1000 writes of secret data or file removals in one `RUN`
 
-The result retains up to 100 incomplete reasons. The CLI notice, agent report
-and Action summary show the first 10 and count the rest. `summary.complete` is
-`false` in JSON and `executionSuccessful` is `false` in SARIF. To get a complete scan, raise the
+The result retains up to 100 incomplete reasons. The CLI notice, terminal
+report, agent report and Action summary show the first 10 and count the rest.
+JSON carries the number of unlisted reasons in `summary.incompleteTruncated`,
+and SARIF carries it in the invocation property `incompleteTruncated`.
+`summary.complete` is `false` in JSON and `executionSuccessful` is `false` in
+SARIF. To get a complete scan, raise the
 limit or put paths that you do not want to check into `exclude`. Files that
 are excluded, binary files and other large files do not make a scan incomplete.
 

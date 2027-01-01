@@ -11,9 +11,9 @@ import { chmod, link as hardLink, mkdir, readFile, symlink, writeFile } from 'no
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildStepSummary, runGitHubAction } from '../bin/github-action.mjs';
-import { EXIT_CODES, run } from '../src/cli.mjs';
+import { EXIT_CODES, incompleteNotice, run } from '../src/cli.mjs';
 import { scan } from '../src/engine.mjs';
-import { formatJson, formatSarif, formatTerminal } from '../src/reporters/index.mjs';
+import { formatAgent, formatJson, formatSarif, formatTerminal } from '../src/reporters/index.mjs';
 import { defineRule } from '../src/rule-api.mjs';
 import { loadBuiltinRules } from '../src/rules/index.mjs';
 import { walkRepository } from '../src/walk.mjs';
@@ -509,6 +509,11 @@ test('work-limit reasons are unique before report caps and say how many are miss
   const [invocation] = sarif.runs[0].invocations;
   assert.equal(invocation.executionSuccessful, false);
   assert.equal(invocation.properties.incompleteTruncated, 50);
+  assert.match(incompleteNotice(result), /scan incomplete, 150 parts could not be checked[^]*\.\.\. 140 more/);
+  assert.match(formatAgent(result), /INCOMPLETE is not a pass: 150 parts of the repository could not be checked[^]*\.\.\. 140 more/);
+  const summary = buildStepSummary(result, { failOn: 'high' }, 4);
+  assert.match(summary, /The scan is incomplete\. This is not a pass\./);
+  assert.match(summary, /- 140 more/);
 });
 
 test('SARIF retains incomplete reasons when warnings fill the diagnostic limit', async (t) => {
