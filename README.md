@@ -73,7 +73,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - uses: draarivpatel-ui/sentinel-lint@v0.23.0
+      - uses: draarivpatel-ui/sentinel-lint@v0.24.0
         with:
           fail-on: high
 ```

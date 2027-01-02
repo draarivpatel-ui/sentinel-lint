@@ -4,6 +4,8 @@ All notable changes to sentinel-lint are documented in this file. The format is 
 
 ## [Unreleased]
 
+## [0.24.0] - 2027-01-03
+
 ### Added
 
 - Added `terraform/s3-public-access-block-incomplete` (CWE-732), which reports an S3 public access block that sets `block_public_policy`, `ignore_public_acls` or `restrict_public_buckets` to false. Contributed by [@Valoux-sec](https://github.com/Valoux-sec) in [#336](https://github.com/draarivpatel-ui/sentinel-lint/pull/336).
@@ -614,7 +616,8 @@ A security release. Update if you use sentinel-lint to block pull requests.
 - Repositories using external fetch or browser MCP servers beside privileged filesystem, shell or git servers may see new findings. Prefer read-only or sandboxed server configuration.
 - Safer double-quoted env references remain accepted, but unsafe unquoted, command-position, eval, source and shell `-c` uses can now fail scans at error severity.
 
-[Unreleased]: https://github.com/draarivpatel-ui/sentinel-lint/compare/v0.23.0...HEAD
+[Unreleased]: https://github.com/draarivpatel-ui/sentinel-lint/compare/v0.24.0...HEAD
+[0.24.0]: https://github.com/draarivpatel-ui/sentinel-lint/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/draarivpatel-ui/sentinel-lint/compare/v0.22.1...v0.23.0
 [0.22.1]: https://github.com/draarivpatel-ui/sentinel-lint/compare/v0.22.0...v0.22.1
 [0.22.0]: https://github.com/draarivpatel-ui/sentinel-lint/compare/v0.21.0...v0.22.0
