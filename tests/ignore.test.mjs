@@ -136,6 +136,7 @@ test('a marker inside an ordinary source string hides nothing', () => {
     const map = buildIgnoreMap(text, { path });
     assert.equal(map.isSuppressed(2, 'repo/dangerous-eval'), false, path);
     assert.equal(map.isFileIgnored('repo/dangerous-eval'), false, path);
+    assert.deepEqual(map.stringLines, [1], path);
   }
 });
 
@@ -169,4 +170,30 @@ test('a quote inside a regular expression does not hide a following marker', () 
     { path: 'a.js' },
   );
   assert.equal(map.isSuppressed(1, 'repo/dangerous-eval'), true);
+});
+
+test('apostrophes and measurement quotes in JSX text do not hide real comment markers', () => {
+  const sameLine = [
+    ["return <button onClick={() => eval(html)}>Don't panic</button>; // sentinel-ignore-line repo/dangerous-eval -- it's our own text\n", 'repo/dangerous-eval'],
+    ["return <button onClick={() => eval(html)}>Don't panic</button>; /* sentinel-ignore-line repo/dangerous-eval -- it's our own text */\n", 'repo/dangerous-eval'],
+    ["return <p>Don't secret-token {/* sentinel-ignore-line repo/hardcoded-token */} it's</p>\n", 'repo/hardcoded-token'],
+    ["return <p>Don't {/* sentinel-ignore-line repo/dangerous-eval */} it's</p>\n", 'repo/dangerous-eval'],
+    ['return <p>6" pipe {/* sentinel-ignore-line repo/dangerous-eval */} 8" pipe</p>\n', 'repo/dangerous-eval'],
+    ["<a>x</a> <b>'</b> // sentinel-ignore-line repo/dangerous-eval -- it's text\n", 'repo/dangerous-eval'],
+    ["if (a) /'/.test(s); // sentinel-ignore-line repo/dangerous-eval -- it's text\n", 'repo/dangerous-eval'],
+    ["if (a) {} /'/.test(s); // sentinel-ignore-line repo/dangerous-eval -- it's text\n", 'repo/dangerous-eval'],
+  ];
+  for (const extension of ['jsx', 'tsx']) {
+    for (const [text, ruleId] of sameLine) {
+      const map = buildIgnoreMap(text, { path: `a.${extension}` });
+      assert.equal(map.isSuppressed(1, ruleId), true, `${extension}: ${text.trim()}`);
+      assert.deepEqual(map.stringLines, [], text.trim());
+    }
+    const nextLine = buildIgnoreMap(
+      "return <p>Don't {/* sentinel-ignore-next-line repo/dangerous-eval */} it's</p>\neval(a);\n",
+      { path: `a.${extension}` },
+    );
+    assert.equal(nextLine.isSuppressed(2, 'repo/dangerous-eval'), true, extension);
+    assert.deepEqual(nextLine.stringLines, [], extension);
+  }
 });

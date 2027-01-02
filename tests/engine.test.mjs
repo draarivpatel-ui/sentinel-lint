@@ -357,6 +357,13 @@ test('an ignore comment with a mistyped rule id keeps the finding and says so', 
   assert.ok(result.diagnostics.some(({ code, message }) => code === 'ignore-without-rule' && message.startsWith('src/app.js:1:')));
 });
 
+test('an ignore marker inside a string keeps the finding and says why', async (t) => {
+  const root = await makeTree(t, { 'src/app.js': 'const note = "sentinel-ignore-next-line repo/dangerous-eval";\neval(input);\n' });
+  const result = await scan({ root });
+  assert.ok(result.findings.some((finding) => finding.ruleId === 'repo/dangerous-eval'));
+  assert.ok(result.diagnostics.some(({ code, message }) => code === 'ignore-in-string' && message.startsWith('src/app.js:1:')));
+});
+
 test('exclude globs remove directories', async (t) => {
   const result = await scanTree(
     t,

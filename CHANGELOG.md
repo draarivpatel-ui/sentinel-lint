@@ -17,8 +17,8 @@ All notable changes to sentinel-lint are documented in this file. The format is 
 - Closing the output pipe early, as `| head` can, no longer prints an internal stack, and the command keeps its own exit code.
 - In the GitHub Action, an `args` option that needs a value no longer takes a following `--` flag as that value. The step fails with a usage error. Write a value that starts with two dashes as `--name=value`.
 - A Terraform `"${ }"` value made only of `true`, `false`, `!`, `&&`, `||` and parentheses, such as `"${!true}"`, is read as the boolean it gives, so some switched off settings are found for the first time.
-- Glob patterns with many stars in one path component now match in linear time, without changing which paths they match.
-- Ignore markers inside ordinary one-line strings in JavaScript, TypeScript and Python no longer suppress findings.
+- Glob patterns with many stars in one path component now match in linear time, without changing which paths they match. Long brace lists are faster, and very long star or empty brace runs no longer overflow the matcher.
+- Ignore markers inside ordinary one-line strings in JavaScript, TypeScript and Python no longer suppress findings, and the scan says where such a marker is. JavaScript and TypeScript text quotes that only look like strings no longer hide real comment markers.
 - Plugin finding end positions outside the file or before the start are left out of reports.
 
 ## [0.23.0] - 2027-01-02

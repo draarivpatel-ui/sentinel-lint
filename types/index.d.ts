@@ -344,6 +344,8 @@ export interface IgnoreMap {
   lineMap: Map<number, IgnoreStore>;
   /** Lines with a marker whose text names no rule id. It suppresses nothing. */
   unreadLines: number[];
+  /** Lines with a marker inside an ordinary one-line string. It suppresses nothing. */
+  stringLines: number[];
   isFileIgnored(ruleId?: string): boolean;
   isSuppressed(line: number, ruleId: string): boolean;
 }

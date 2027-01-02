@@ -5,6 +5,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { scanTree } from './helpers.mjs';
 import { logicalInstructionLines } from '../src/rules/agent.mjs';
 import { hasNodeEval } from '../src/rules/supply-chain.mjs';
@@ -360,10 +361,17 @@ test('stays fast: repeated directory stars in a glob', async (t) => {
 });
 
 test('stays fast: many adjacent stars in one path component', () => {
-  const name = 'a'.repeat(255);
-  const pattern = `**/${'a*'.repeat(12)}b*`;
-  const started = process.cpuUsage();
-  assert.equal(matchesGlob(name, pattern), false);
-  const used = process.cpuUsage(started);
-  assert.ok((used.user + used.system) / 1000 < LIMIT_MS);
+  const script = `
+    import { matchesGlob } from ${JSON.stringify(new URL('../src/globs.mjs', import.meta.url).href)};
+    const name = 'a'.repeat(255);
+    const pattern = '**/' + 'a*'.repeat(12) + 'b*';
+    const started = process.cpuUsage();
+    const result = matchesGlob(name, pattern);
+    const used = process.cpuUsage(started);
+    if (result !== false) process.exit(2);
+    if ((used.user + used.system) / 1000 >= 1000) process.exit(3);
+  `;
+  const child = spawnSync(process.execPath, ['--input-type=module', '--eval', script], { encoding: 'utf8', timeout: 2000 });
+  assert.equal(child.error, undefined);
+  assert.equal(child.status, 0, child.stderr);
 });

@@ -163,3 +163,11 @@ test('edge cases in the seeded glob comparison stay fixed', () => {
     assert.equal(matchesGlob(filePath, pattern), expected, `${filePath} against ${pattern}`);
   }
 });
+
+
+test('very long star and empty brace runs use the regular expression instead of overflowing', () => {
+  const braces = `a${'{}'.repeat(2500)}b`;
+  assert.equal(matchesGlob('ab', braces), true);
+  const stars = `dist${'*'.repeat(10000)}`;
+  assert.equal(matchesGlob('other', stars), false);
+});

@@ -32,11 +32,22 @@ function sourceKind(options) {
   return kinds.has('python') ? 'python' : null;
 }
 
+function isJsWordCharacter(code) {
+  return (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95 || code === 36;
+}
+
 function ordinaryStringRanges(text, options) {
   const kind = sourceKind(options);
   const ranges = [];
-  if (kind === 'javascript') maskJsSource(text, { strings: true, stringRanges: ranges });
-  else if (kind === 'python') maskPythonSource(text, { stringRanges: ranges });
+  if (kind === 'javascript') {
+    maskJsSource(text, { strings: true, stringRanges: ranges });
+    return ranges.filter(([start, end]) => {
+      // The range leaves out both quotes. A quote beside a JavaScript word is more
+      // likely to be an apostrophe or a measurement in text than the end of a string.
+      return !isJsWordCharacter(text.charCodeAt(start - 2)) && !isJsWordCharacter(text.charCodeAt(end + 1));
+    });
+  }
+  if (kind === 'python') maskPythonSource(text, { stringRanges: ranges });
   return ranges;
 }
 
@@ -113,6 +124,7 @@ function ruleIdsFrom(rest) {
  *   fileRules: Set<string>,
  *   lineMap: Map<number, {all: boolean, rules: Set<string>}>,
  *   unreadLines: number[],
+ *   stringLines: number[],
  *   isFileIgnored(ruleId?: string): boolean,
  *   isSuppressed(line: number, ruleId: string): boolean
  * }}
@@ -124,6 +136,7 @@ export function buildIgnoreMap(text, options = {}) {
   const fileRules = new Set();
   const lineMap = new Map();
   const unreadLines = [];
+  const stringLines = [];
   let fileAll = false;
 
   let lineStart = 0;
@@ -132,7 +145,10 @@ export function buildIgnoreMap(text, options = {}) {
     MARKER_PATTERN.lastIndex = 0;
     let match;
     while ((match = MARKER_PATTERN.exec(lines[index])) !== null) {
-      if (insideRanges(stringRanges, lineStart + match.index)) continue;
+      if (insideRanges(stringRanges, lineStart + match.index)) {
+        if (stringLines.at(-1) !== lineNumber) stringLines.push(lineNumber);
+        continue;
+      }
       const kind = match[1];
       const ruleIds = ruleIdsFrom(match[2] ?? '');
       if (ruleIds === null) {
@@ -169,7 +185,7 @@ export function buildIgnoreMap(text, options = {}) {
     return store.all || store.rules.has(ruleId);
   }
 
-  return { fileAll, fileRules, lineMap, unreadLines, isFileIgnored, isSuppressed };
+  return { fileAll, fileRules, lineMap, unreadLines, stringLines, isFileIgnored, isSuppressed };
 }
 
 /**

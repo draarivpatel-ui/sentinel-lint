@@ -246,8 +246,8 @@ function compileGlobFragment(source, pattern, states) {
   return fragment ?? emptyFragment(states);
 }
 
-function orBits(target, source) {
-  for (let index = 0; index < target.length; index += 1) target[index] |= source[index];
+function orBits(target, source, firstWord = 0, lastWord = source.length - 1) {
+  for (let index = firstWord; index <= lastWord; index += 1) target[index] |= source[index];
 }
 
 function stateMatches(state, text, index, code) {
@@ -305,6 +305,14 @@ function compileGlobMatcher(source, pattern) {
   const first = closure(fragment.start.index);
   const acceptBit = 1 << (accept.index & 31);
   const acceptWord = accept.index >> 5;
+  const advanceBounds = advance.map((bits) => {
+    let firstWord = 0;
+    while (firstWord < wordCount && bits[firstWord] === 0) firstWord += 1;
+    if (firstWord === wordCount) return null;
+    let lastWord = wordCount - 1;
+    while (bits[lastWord] === 0) lastWord -= 1;
+    return [firstWord, lastWord];
+  });
 
   if (states.length <= 32) {
     const firstBits = first[0] | 0;
@@ -337,7 +345,10 @@ function compileGlobMatcher(source, pattern) {
         while (bits !== 0) {
           const lowest = bits & -bits;
           const stateIndex = (word << 5) + (31 - Math.clz32(lowest));
-          if (stateMatches(states[stateIndex], text, index, code)) orBits(next, advance[stateIndex]);
+          if (stateMatches(states[stateIndex], text, index, code)) {
+            const bounds = advanceBounds[stateIndex];
+            if (bounds !== null) orBits(next, advance[stateIndex], bounds[0], bounds[1]);
+          }
           bits &= bits - 1;
         }
       }
@@ -362,8 +373,15 @@ function matchesNormalized(normalized, pattern) {
   let glob = cache.get(pattern);
   if (glob === undefined) {
     const regexp = globToRegExp(pattern);
+    let matcher;
+    try {
+      matcher = compileGlobMatcher(normalizedPatternSource(pattern), pattern);
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      matcher = (text) => regexp.test(text);
+    }
     glob = {
-      matcher: compileGlobMatcher(normalizedPatternSource(pattern), pattern),
+      matcher,
       ending: pattern.split(/[*?{}[\]/\\]/).at(-1),
       regexp,
     };
