@@ -124,3 +124,49 @@ test('long non-rule text after a marker is scanned quickly', () => {
   const elapsed = cpuNow() - started;
   assert.ok(elapsed < 1000, `ignore scan took ${elapsed.toFixed(0)} ms`);
 });
+
+test('a marker inside an ordinary source string hides nothing', () => {
+  const cases = [
+    ['a.js', 'const marker = "sentinel-ignore-next-line repo/dangerous-eval";\neval(a);\n'],
+    ['a.ts', "const marker = 'sentinel-ignore-next-line repo/dangerous-eval';\neval(a);\n"],
+    ['a.py', 'marker = "sentinel-ignore-next-line repo/dangerous-eval"\neval(a)\n'],
+    ['a.py', "marker = 'sentinel-ignore-file repo/dangerous-eval'\neval(a)\n"],
+  ];
+  for (const [path, text] of cases) {
+    const map = buildIgnoreMap(text, { path });
+    assert.equal(map.isSuppressed(2, 'repo/dangerous-eval'), false, path);
+    assert.equal(map.isFileIgnored('repo/dangerous-eval'), false, path);
+  }
+});
+
+test('comments and strings that may hold embedded comments still suppress', () => {
+  const cases = [
+    ['a.js', 'const marker = `sentinel-ignore-next-line repo/dangerous-eval`;\neval(a);\n'],
+    ['a.jsx', 'const marker = <>{/* sentinel-ignore-next-line repo/dangerous-eval */}</>;\neval(a);\n'],
+    ['a.py', 'marker = """sentinel-ignore-next-line repo/dangerous-eval"""\neval(a)\n'],
+    ['data.json', '{"marker":"sentinel-ignore-next-line repo/dangerous-eval"}\n{}\n'],
+    ['a.js', '// sentinel-ignore-next-line repo/dangerous-eval\neval(a);\n'],
+    ['a.js', '/* sentinel-ignore-next-line repo/dangerous-eval */\neval(a);\n'],
+    ['a.py', '# sentinel-ignore-next-line repo/dangerous-eval\neval(a)\n'],
+  ];
+  for (const [path, text] of cases) {
+    const map = buildIgnoreMap(text, { path });
+    assert.equal(map.isSuppressed(2, 'repo/dangerous-eval'), true, path);
+  }
+});
+
+test('an apostrophe in an earlier comment does not make a string marker count', () => {
+  const map = buildIgnoreMap(
+    "// don't try this\nconst marker = 'sentinel-ignore-next-line repo/dangerous-eval';\neval(a);\n",
+    { path: 'a.jsx' },
+  );
+  assert.equal(map.isSuppressed(3, 'repo/dangerous-eval'), false);
+});
+
+test('a quote inside a regular expression does not hide a following marker', () => {
+  const map = buildIgnoreMap(
+    "const pattern = /'/; // sentinel-ignore-line repo/dangerous-eval\n",
+    { path: 'a.js' },
+  );
+  assert.equal(map.isSuppressed(1, 'repo/dangerous-eval'), true);
+});

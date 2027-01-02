@@ -453,7 +453,10 @@ export declare function loadBuiltinRules(): readonly Rule[];
 export declare const BUILTIN_RULES: readonly Rule[];
 export declare function loadPluginRules(pluginPaths: string[], configDir: string): Promise<Rule[]>;
 
-export declare function buildIgnoreMap(text: string): IgnoreMap;
+export declare function buildIgnoreMap(
+  text: string,
+  options?: { path?: string; fileTypes?: readonly FileTypeKind[]; mappedFileTypes?: readonly FileTypeKind[] },
+): IgnoreMap;
 export declare function hasIgnoreMarkers(text: string): boolean;
 
 export declare function globToRegExp(pattern: string): RegExp;

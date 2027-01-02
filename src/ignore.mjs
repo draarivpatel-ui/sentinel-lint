@@ -13,7 +13,45 @@
  * Everything after "--" is treated as a human reason and ignored.
  */
 
+import { maskJsSource, maskPythonSource } from './rules/repo.mjs';
+
 const MARKER_PATTERN = /sentinel-ignore-(next-line|line|file)\b([^\r\n]*?)(?=sentinel-ignore-|[\r\n]|$)/g;
+
+
+const JS_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.jsx', '.ts', '.mts', '.cts', '.tsx']);
+const PYTHON_EXTENSIONS = new Set(['.py', '.pyi']);
+
+function sourceKind(options) {
+  if (options === null || typeof options !== 'object') return null;
+  const name = String(options.path ?? options.name ?? '');
+  const dot = name.lastIndexOf('.');
+  const extension = dot === -1 ? '' : name.slice(dot).toLowerCase();
+  if (JS_EXTENSIONS.has(extension)) return 'javascript';
+  if (PYTHON_EXTENSIONS.has(extension)) return 'python';
+  const kinds = new Set([...(options.fileTypes ?? []), ...(options.mappedFileTypes ?? [])]);
+  return kinds.has('python') ? 'python' : null;
+}
+
+function ordinaryStringRanges(text, options) {
+  const kind = sourceKind(options);
+  const ranges = [];
+  if (kind === 'javascript') maskJsSource(text, { strings: true, stringRanges: ranges });
+  else if (kind === 'python') maskPythonSource(text, { stringRanges: ranges });
+  return ranges;
+}
+
+function insideRanges(ranges, offset) {
+  let low = 0;
+  let high = ranges.length - 1;
+  while (low <= high) {
+    const middle = (low + high) >> 1;
+    const [start, end] = ranges[middle];
+    if (offset < start) high = middle - 1;
+    else if (offset >= end) low = middle + 1;
+    else return true;
+  }
+  return false;
+}
 
 function isLowerAscii(code) {
   return code >= 97 && code <= 122;
@@ -79,23 +117,22 @@ function ruleIdsFrom(rest) {
  *   isSuppressed(line: number, ruleId: string): boolean
  * }}
  */
-export function buildIgnoreMap(text) {
-  const lines = String(text).split('\n');
+export function buildIgnoreMap(text, options = {}) {
+  const source = String(text);
+  const stringRanges = ordinaryStringRanges(source, options);
+  const lines = source.split('\n');
   const fileRules = new Set();
   const lineMap = new Map();
   const unreadLines = [];
   let fileAll = false;
 
+  let lineStart = 0;
   for (let index = 0; index < lines.length; index += 1) {
     const lineNumber = index + 1;
-    const occurrences = lines[index].match(MARKER_PATTERN);
-    if (occurrences === null) continue;
-
     MARKER_PATTERN.lastIndex = 0;
-    for (const occurrence of occurrences) {
-      MARKER_PATTERN.lastIndex = 0;
-      const match = MARKER_PATTERN.exec(occurrence);
-      if (match === null) continue;
+    let match;
+    while ((match = MARKER_PATTERN.exec(lines[index])) !== null) {
+      if (insideRanges(stringRanges, lineStart + match.index)) continue;
       const kind = match[1];
       const ruleIds = ruleIdsFrom(match[2] ?? '');
       if (ruleIds === null) {
@@ -117,6 +154,7 @@ export function buildIgnoreMap(text) {
       }
       addSuppression(store, ruleIds);
     }
+    lineStart += lines[index].length + 1;
   }
 
   function isFileIgnored(ruleId) {

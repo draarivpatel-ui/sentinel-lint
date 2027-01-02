@@ -229,7 +229,7 @@ export async function scan(options = {}) {
     const file = filesByPath.get(filePath);
     let ignoreMap = null;
     if (file !== undefined && hasIgnoreMarkers(file.text)) {
-      ignoreMap = buildIgnoreMap(file.text);
+      ignoreMap = buildIgnoreMap(file.text, file);
       if (ignoreMap.unreadLines.length > 0) {
         pushDiagnostic({
           code: 'ignore-without-rule',

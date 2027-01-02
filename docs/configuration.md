@@ -730,3 +730,7 @@ A marker with nothing behind it suppresses every rule for its target. Text after
 cannot accidentally widen a suppression. If the text in front of `--` holds no
 rule id, for example because it is mistyped, the marker suppresses nothing and
 the scan says where it is.
+
+In JavaScript, TypeScript and Python files, a marker inside an ordinary
+one-line quoted string does not count; a marker inside a template string or a
+triple-quoted string still counts.

@@ -178,6 +178,7 @@ export function maskJsSource(text, options = {}) {
         index = start;
         continue;
       }
+      options.stringRanges?.push([start, index]);
       if (maskStrings) blank(start, index);
       index += 1;
       continue;
@@ -1554,7 +1555,7 @@ const PYTHON_MODULE_NAME_RE = /^([A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)(?:\s+as\
  * character offsets and newlines, so docs, examples and string arguments
  * mentioning `shell=True` do not trigger findings.
  */
-function maskPythonSource(text) {
+export function maskPythonSource(text, options = {}) {
   const out = [];
   let copied = 0;
   let index = 0;
@@ -1591,6 +1592,7 @@ function maskPythonSource(text) {
         index += 1;
       }
       const end = Math.min(index, text.length);
+      if (!triple && text[index] === char) options.stringRanges?.push([start, end]);
       blank(start, end);
       index = triple && text.slice(end, end + 3) === char.repeat(3) ? end + 3 : Math.min(end + 1, text.length);
       continue;
