@@ -358,3 +358,12 @@ test('stays fast: repeated directory stars in a glob', async (t) => {
   assert.equal(matchesGlob(target, pattern), false);
   assert.equal(matchesGlob('fixed/xyz', pattern), true);
 });
+
+test('stays fast: many adjacent stars in one path component', () => {
+  const name = 'a'.repeat(255);
+  const pattern = `**/${'a*'.repeat(12)}b*`;
+  const started = process.cpuUsage();
+  assert.equal(matchesGlob(name, pattern), false);
+  const used = process.cpuUsage(started);
+  assert.ok((used.user + used.system) / 1000 < LIMIT_MS);
+});

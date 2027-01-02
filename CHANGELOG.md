@@ -17,6 +17,7 @@ All notable changes to sentinel-lint are documented in this file. The format is 
 - Closing the output pipe early, as `| head` can, no longer prints an internal stack, and the command keeps its own exit code.
 - In the GitHub Action, an `args` option that needs a value no longer takes a following `--` flag as that value. The step fails with a usage error. Write a value that starts with two dashes as `--name=value`.
 - A Terraform `"${ }"` value made only of `true`, `false`, `!`, `&&`, `||` and parentheses, such as `"${!true}"`, is read as the boolean it gives, so some switched off settings are found for the first time.
+- Glob patterns with many stars in one path component now match in linear time, without changing which paths they match.
 
 ## [0.23.0] - 2027-01-02
 

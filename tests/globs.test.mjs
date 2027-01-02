@@ -135,3 +135,31 @@ test('a pattern decides the same as its whole regular expression', () => {
     }
   }
 });
+
+test('edge cases in the seeded glob comparison stay fixed', () => {
+  const cases = [
+    ['{a,bb}.js', 'x/bb.js', true],
+    ['{a,bb}.js', 'x/b.js', false],
+    ['a[!a].js', 'x/a/.js', true],
+    ['a[!a].js', 'x/a/b.js', false],
+    ['a/**/b', 'a/x/y/b', true],
+    ['a/**/b', 'a/b', true],
+    ['a/**/b', 'x/a/b', false],
+    ['*', 'x/y', true],
+    ['?', 'x/y', true],
+    ['[ab]', 'x/b', true],
+    ['[!a]', 'x/a', false],
+    ['a{,b}', 'a', true],
+    ['a{,b}', 'ab', true],
+    ['a/{,x}', 'a/', true],
+    ['a/{,x}', 'a/x', true],
+    ['a\\b', 'a/b', true],
+    ['./a', 'a', true],
+    ['/a', 'a', true],
+    ['a/**', 'a/x/y', true],
+    ['a/**', 'x/a/y', false],
+  ];
+  for (const [pattern, filePath, expected] of cases) {
+    assert.equal(matchesGlob(filePath, pattern), expected, `${filePath} against ${pattern}`);
+  }
+});
