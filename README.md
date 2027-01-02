@@ -32,7 +32,7 @@ also finds committed credentials, such as cloud keys and database passwords,
 and credentials stored in the local `.git/config` of a scanned checkout. It
 tells you what is wrong, where it is and how to fix it.
 
-It ships **105 security rules**, has no runtime dependencies, and its built-in scan rules run offline.
+It ships **106 security rules**, has no runtime dependencies, and its built-in scan rules run offline.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/draarivpatel-ui/sentinel-lint/main/.github/assets/demo.png" width="820" alt="sentinel-lint scanning the bundled vulnerable example and reporting one critical, two error and one warning finding">
@@ -103,11 +103,11 @@ or drive the read only MCP server in a repository you do not trust; see
 | MCP manifests | 8 | Plaintext credentials, unpinned packages, whole-disk file access |
 | Source hygiene | 20 | Committed tokens and `.env` files, `eval`, unsafe HTML, shell injection, disabled TLS or JWT verification, Python `shell=True` |
 | Supply chain | 7 | Risky install lifecycle scripts, git/HTTP/`file:`/shorthand dependencies in `package.json`, npm without TLS verification, pip `extra-index-url`, `trusted-host`, a plain `http://` index or a package from a plain `http://` address |
-| Terraform | 20 | S3 buckets with a public ACL, with public ACL blocking turned off or with versioning turned off, DynamoDB tables with point-in-time recovery turned off, EBS volumes, RDS databases, DocumentDB, Neptune and Redshift clusters with encryption turned off, ElastiCache replication groups with at-rest encryption turned off, MemoryDB clusters with TLS turned off, load balancer listeners on plain HTTP, public RDS databases, Redshift clusters and DMS replication instances, security groups that open SSH, RDP or all ports to the internet, KMS keys with rotation turned off |
+| Terraform | 21 | S3 buckets with a public ACL, with a public access block setting turned off or with versioning turned off, DynamoDB tables with point-in-time recovery turned off, EBS volumes, RDS databases, DocumentDB, Neptune and Redshift clusters with encryption turned off, ElastiCache replication groups with at-rest encryption turned off, MemoryDB clusters with TLS turned off, load balancer listeners on plain HTTP, public RDS databases, Redshift clusters and DMS replication instances, security groups that open SSH, RDP or all ports to the internet, KMS keys with rotation turned off |
 | Attack chains | 1 | Weak CI combined with risky agent or MCP settings in one repository |
 
 <details>
-<summary><b>See all 105 rules</b></summary>
+<summary><b>See all 106 rules</b></summary>
 
 | Rule | Severity | Catches |
 | ---- | -------- | ------- |
@@ -197,6 +197,7 @@ or drive the read only MCP server in a repository you do not trust; see
 | [`supply-chain/pip-http-requirement`](docs/rules.md#supply-chainpip-http-requirement) | warning | pip direct requirement downloads a package over plaintext HTTP |
 | [`supply-chain/pip-trusted-host`](docs/rules.md#supply-chainpip-trusted-host) | error | pip `trusted-host` turns off certificate checks for a package host |
 | [`terraform/public-bucket-acl`](docs/rules.md#terraformpublic-bucket-acl) | critical | S3 bucket ACL grants public access or public ACL blocking is disabled |
+| [`terraform/s3-public-access-block-incomplete`](docs/rules.md#terraforms3-public-access-block-incomplete) | warning | S3 public access block explicitly disables a public access protection |
 | [`terraform/unencrypted-ebs-volume`](docs/rules.md#terraformunencrypted-ebs-volume) | warning | EBS volume explicitly disables encryption at rest |
 | [`terraform/unencrypted-rds-instance`](docs/rules.md#terraformunencrypted-rds-instance) | warning | RDS instance or cluster explicitly disables storage encryption |
 | [`terraform/docdb-unencrypted-cluster`](docs/rules.md#terraformdocdb-unencrypted-cluster) | warning | DocumentDB cluster explicitly disables storage encryption |

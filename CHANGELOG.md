@@ -4,6 +4,10 @@ All notable changes to sentinel-lint are documented in this file. The format is 
 
 ## [Unreleased]
 
+### Added
+
+- Added `terraform/s3-public-access-block-incomplete` (CWE-732), which reports an S3 public access block that sets `block_public_policy`, `ignore_public_acls` or `restrict_public_buckets` to false. Contributed by [@Valoux-sec](https://github.com/Valoux-sec) in [#336](https://github.com/draarivpatel-ui/sentinel-lint/pull/336).
+
 ## [0.23.0] - 2027-01-02
 
 ### Added
