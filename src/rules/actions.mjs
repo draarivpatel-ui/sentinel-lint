@@ -352,9 +352,16 @@ const expressionDataflow = defineRule({
     const findings = [];
     const analyzed = new Map();
     const constrainedInputs = constrainedWorkflowInputs(model, ctx.path, ctx.file);
+    const isCleanFor = (otherModel, otherPath) => {
+      const otherFile = otherPath === ctx.path ? ctx.file : ctx.files?.find((file) => file.path === otherPath);
+      const constrained = constrainedWorkflowInputs(otherModel, otherPath, otherFile);
+      return (value, scope) => isConstrained(value, constrained, scope);
+    };
     const { scopes: outputScopes } = followOutputs(model, {
       file: ctx.path,
-      isClean: (value, scope) => isConstrained(value, constrainedInputs, scope),
+      isClean: isCleanFor(model, ctx.path),
+      isCleanFor,
+      files: ctx.files,
       shellOf,
       report: (code, message) => ctx.diagnostic?.(code, message),
     });
@@ -1356,8 +1363,23 @@ const envFileInjection = defineRule({
     const findings = [];
     const seen = new Map();
     const constrained = constrainedWorkflowInputs(model, ctx.path, ctx.file);
+    const isCleanFor = (otherModel, otherPath) => {
+      const otherFile = otherPath === ctx.path ? ctx.file : ctx.files?.find((file) => file.path === otherPath);
+      const otherConstrained = constrainedWorkflowInputs(otherModel, otherPath, otherFile);
+      return (value, scope) => isConstrained(value, otherConstrained, scope);
+    };
+    const { scopes: outputScopes, envInjections } = followOutputs(model, {
+      file: ctx.path,
+      isClean: isCleanFor(model, ctx.path),
+      isCleanFor,
+      files: ctx.files,
+      shellOf,
+      // expression-dataflow reports the same reader diagnostics when it runs.
+      report: () => {},
+    });
 
-    for (const { node, step, scope } of scriptsOf(model)) {
+    for (const { node, step, scope: stepScope } of scriptsOf(model)) {
+      const scope = outputScopes.get(step) ?? stepScope;
       if (!GITHUB_FILE_TARGET_RE.test(node.value)) continue;
       const untrusted = untrustedExpressions(node, scope).filter((found) => !printsConstrainedInputs(found.described, constrained));
       if (untrusted.length === 0) continue;
@@ -1381,13 +1403,6 @@ const envFileInjection = defineRule({
       }
     }
 
-    const { envInjections } = followOutputs(model, {
-      file: ctx.path,
-      isClean: (value, scope) => isConstrained(value, constrained, scope),
-      shellOf,
-      // expression-dataflow reports the same reader diagnostics when it runs.
-      report: () => {},
-    });
     for (const { write, values, step, scope, offset } of envInjections) {
       const message = write.kind === 'block'
         ? 'Attacker controlled text that can contain line breaks is written to GITHUB_ENV through a variable in a block whose delimiter is fixed text. A matching line can end the block and add any other environment variable for later steps. Use a random delimiter or remove the line breaks before writing.'

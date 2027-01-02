@@ -12,9 +12,11 @@ import {
   analyzeShellTaint, assignmentInfo, assignmentValueWord, catCopiesStdin, chargeAnalysisWork, commandBlocks, commandOutputKind, fileInputUse, fileKey, filterEffect,
   isHereStringTarget, outputTargets, printsItsText, readEscapes, redirectionFdBefore, staticWordText, strongestUse, teeTargets,
 } from './expression-taint.mjs';
-import { describeExpression, findExpressions, joinSources, nestScope, withEnvValues, withOutputs } from './expressions.mjs';
+import { ANY_INPUT, EMPTY_SCOPE, describeExpression, findExpressions, joinSources, nestScope, withEnvValues, withJobOutputs, withOutputs } from './expressions.mjs';
+import { localWorkflowTarget } from './input-sources.mjs';
+import { withLimits } from '../limits.mjs';
 import { collectPowerShellEnvWrites } from './powershell-taint.mjs';
-import { shellScope, sourcePositionAt } from './workflow-steps.mjs';
+import { readWorkflow, shellScope, sourcePositionAt } from './workflow-steps.mjs';
 import { isRunnerResetVariable } from './script-sources.mjs';
 
 const OUTPUT_FILE = '\u0000GITHUB_OUTPUT\u0000';
@@ -792,19 +794,191 @@ function cleanEnvValue(unknown, sure) {
   return { value: '', untrusted: false, multiline: false, outsider: false, inputs: [], unknown, paths: [], writeSure: sure };
 }
 
+// GitHub runs a calling workflow and up to nine workflows that it calls.
+const MAX_CALL_DEPTH = 10;
+const repositories = new WeakMap();
+
+/** Files and resolved call outputs of one scan, shared by its rules and workflows. */
+function repositoryOf(files) {
+  let repository = repositories.get(files);
+  if (repository === undefined) {
+    const byPath = new Map(files.map((file) => [file.path, file]));
+    repository = { byPath, outputs: new Map(), circle: new Set(), limitHits: 0, circleHits: 0 };
+    repositories.set(files, repository);
+  }
+  return repository;
+}
+/** Jobs of one workflow that call a reusable workflow of this repository. */
+function localCalls(model) {
+  const found = new Map();
+  for (const call of model.calls) {
+    if (call.job === undefined) continue;
+    const target = localWorkflowTarget(call.uses);
+    if (target === null) continue;
+    const key = call.job.toLowerCase();
+    if (!found.has(key)) found.set(key, { job: call.job, target, with: call.with, scope: call.scope });
+  }
+  return found;
+}
+
+/**
+ * The `on: workflow_call` outputs of a called workflow that surely hold
+ * untrusted text. `stack` holds the workflows on the way down to it.
+ */
+function calledOutputs(target, stack, settings) {
+  const { repository } = settings;
+  if (stack.includes(target)) {
+    const members = [...new Set(stack.slice(stack.indexOf(target)))].sort();
+    for (const member of members) repository.circle.add(member);
+    repository.circleHits += 1;
+    settings.report('workflow-call-circle', `reusable workflows that call each other in a circle cannot run on GitHub; the outputs of these workflows were not followed: ${members.join(', ')}`);
+    return null;
+  }
+  if (stack.length >= MAX_CALL_DEPTH) {
+    repository.limitHits += 1;
+    settings.report('workflow-call-depth-limit', 'reusable workflows call each other more than ten levels deep; the outputs of the calls deeper than that were not followed');
+    return null;
+  }
+  // A call from further down reaches the depth limit earlier, so a result only holds for its depth.
+  const atDepth = `${stack.length} ${target}`;
+  if (repository.outputs.has(atDepth)) return repository.outputs.get(atDepth);
+  const targetFile = repository.byPath.get(target);
+  if (targetFile === undefined) return null;
+  const targetModel = withLimits(null, () => readWorkflow(targetFile.text));
+  if (targetModel.limited || targetModel.yaml.errors.length > 0) return null;
+  const limitHitsBefore = repository.limitHits;
+  const circleHitsBefore = repository.circleHits;
+  stack.push(target);
+  const result = analyzeOutputs(targetModel, {
+    file: target,
+    isClean: settings.isCleanFor(targetModel, target),
+    shellOf: settings.shellOf,
+    report: settings.report,
+    resolveCalled: (next) => calledOutputs(next, stack, settings),
+  });
+  stack.pop();
+  const outputs = repository.circle.has(target) ? null : result.callOutputs;
+  // A result near a limit or a circle is not kept: the next rule must see the same call limit.
+  if (repository.limitHits === limitHitsBefore && repository.circleHits === circleHitsBefore && !repository.circle.has(target)) {
+    repository.outputs.set(atDepth, outputs);
+  }
+  return outputs;
+}
+/**
+ * The `on: workflow_call` outputs with untrusted text, or with text from
+ * inputs that a call can make untrusted. `outsider` tells that the value is
+ * untrusted by itself, and `inputs` names the inputs it takes the text from.
+ */
+function checkCallOutputs(model, jobOutputs) {
+  if (!model.control.triggerNames.has('workflow_call') || model.callOutputs.size === 0) return new Map();
+  const scope = withJobOutputs(EMPTY_SCOPE, (path, isWhole) => lookup(jobOutputs, 1, path, isWhole));
+  const found = new Map();
+  for (const [key, output] of model.callOutputs) {
+    let entry = null;
+    for (const { text } of output.value.includes('${{') ? output.expressions : []) {
+      const described = describeExpression(text, scope);
+      if (!described.prints || (described.outsider !== true && described.inputs.length === 0)) continue;
+      if (entry === null) {
+        entry = {
+          name: output.name, line: output.line, column: output.column, text,
+          described: { ...described }, outsider: described.outsider === true, inputs: [...described.inputs], unknown: described.unknown === true,
+        };
+        continue;
+      }
+      entry.outsider ||= described.outsider === true;
+      entry.unknown ||= described.unknown === true;
+      for (const input of described.inputs) if (!entry.inputs.includes(input)) entry.inputs.push(input);
+      entry.described = {
+        ...joinSources([entry.described, described]),
+        prints: true, untrusted: true, reaches: true,
+        multiline: entry.described.multiline === true || described.multiline === true,
+        paths: [...entry.described.paths, ...(described.paths ?? [])],
+        origin: entry.described.origin ?? described.origin,
+        outsider: entry.outsider, inputs: entry.inputs, unknown: entry.unknown,
+      };
+    }
+    if (entry !== null) found.set(key, entry);
+  }
+  return found;
+}
+
+/** Who can write each `with:` value of a call, in the scope of the caller's job. */
+function callSources(values, scope) {
+  const sources = new Map();
+  for (const value of values) {
+    const name = value.name.toLowerCase();
+    if (sources.has(name)) continue;
+    let source = null;
+    for (const { text } of value.expressions) {
+      const described = describeExpression(text, scope);
+      if (!described.prints) continue;
+      source ??= { outsider: false, inputs: [], unknown: false };
+      source.outsider ||= described.outsider === true;
+      source.unknown ||= described.unknown === true;
+      for (const input of described.inputs) if (!source.inputs.includes(input)) source.inputs.push(input);
+    }
+    if (source !== null) sources.set(name, source);
+  }
+  return sources;
+}
+
+/**
+ * The text of an output of a called workflow at one call. A fixed `with:`
+ * value leaves a conditional output quiet. Null means the output is safe here.
+ */
+function applyCallOutput(output, sources) {
+  if (output.outsider === true) return output.described;
+  let outsider = false;
+  let unknown = output.unknown === true;
+  const inputs = [];
+  for (const name of output.inputs) {
+    const names = name === ANY_INPUT ? [...sources.keys()] : [name.toLowerCase()];
+    for (const input of names) {
+      const source = sources.get(input);
+      if (source === undefined) continue;
+      if (source.outsider) outsider = true;
+      unknown ||= source.unknown === true;
+      for (const from of source.inputs) if (!inputs.includes(from)) inputs.push(from);
+    }
+  }
+  if (!outsider && inputs.length === 0) return null;
+  return { ...output.described, outsider, inputs, unknown };
+}
+
 /**
  * Follow untrusted text through the outputs and env writes of a workflow or composite action.
  *
  * @param {object} model From readWorkflow.
- * @param {{isClean: (value: object, scope: object) => boolean, shellOf: (step: object) => object, report: (code: string, message: string) => void}} options
- * @returns {{scopes: Map<object, object>, envInjections: object[]}} Step scopes and multiline env writes.
+ * @param {{isClean: (value: object, scope: object) => boolean, shellOf: (step: object) => object, report: (code: string, message: string) => void, isCleanFor?: (model: object, file: string) => (value: object, scope: object) => boolean, files?: object[]}} options
+ * @returns {{scopes: Map<object, object>, envInjections: object[], callOutputs: Map<string, object>}} Step scopes, multiline env writes and untrusted `on: workflow_call` outputs.
  */
-export function followOutputs(model, { file, isClean, shellOf, report }) {
+export function followOutputs(model, options) {
+  const { file, isClean, shellOf, report, isCleanFor = null, files = null } = options;
+  if (!Array.isArray(files) || typeof isCleanFor !== 'function') {
+    return analyzeOutputs(model, { file, isClean, shellOf, report, resolveCalled: null });
+  }
+  const repository = repositoryOf(files);
+  const settings = { repository, isCleanFor, shellOf, report };
+  return analyzeOutputs(model, {
+    file,
+    isClean,
+    shellOf,
+    report,
+    resolveCalled: (target) => calledOutputs(target, [file], settings),
+  });
+}
+
+function analyzeOutputs(model, { file, isClean, shellOf, report, resolveCalled }) {
   const scopes = new Map();
   const envInjections = [];
-  const empty = { scopes, envInjections };
-  if (!model.steps.some(({ run }) => run !== null && RUNNER_FILE_RE.test(run.text))) return empty;
+  const result = (callOutputs) => ({ scopes, envInjections, callOutputs });
+  const calls = resolveCalled === null ? new Map() : localCalls(model);
+  const hasWantedCalls = resolveCalled !== null && model.flows.some((flow) => flow.needs.some((name) => calls.has(name)));
+  if (!hasWantedCalls && !model.steps.some(({ run }) => run !== null && RUNNER_FILE_RE.test(run.text))) {
+    return result(checkCallOutputs(model, new Map()));
+  }
   const needed = new Map();
+  const jobOutputs = new Map();
   let left = MAX_FOLLOWED_CHARACTERS;
   const followsEnv = model.steps.some(({ run }) => run !== null && ENV_RE.test(run.text));
   const togetherLimit = followsEnv
@@ -962,6 +1136,33 @@ export function followOutputs(model, { file, isClean, shellOf, report }) {
     return { outputs, env, injections };
   }
 
+  if (resolveCalled !== null) {
+    const wanted = new Set(model.flows.flatMap((flow) => flow.needs));
+    for (const [key, call] of calls) {
+      if (!wanted.has(key) || needed.has(key)) continue;
+      const outputs = resolveCalled(call.target);
+      if (outputs === null || outputs === undefined || outputs.size === 0) continue;
+      const sources = callSources(call.with, call.scope);
+      const records = new Map();
+      for (const [name, output] of outputs) {
+        const described = applyCallOutput(output, sources);
+        if (described === null) continue;
+        const record = {
+          ...joinSources([described]),
+          untrusted: true,
+          multiline: described.multiline === true,
+          label: `needs.${call.job}.outputs.${output.name}`,
+          root: described.origin?.root ?? shorten(output.text),
+          way: `line ${output.line} of ${call.target} makes an output of the reusable workflow`,
+          related: withPlace(described.origin?.related ?? [], { file: call.target, line: output.line, column: output.column, message: `output "${output.name}" of the reusable workflow`, kind: 'actions/workflow-output' }),
+          paths: described.paths ?? [],
+        };
+        records.set(name, { ...record, origin: record });
+      }
+      if (records.size > 0) needed.set(key, { outputs: records, place: 0 });
+    }
+  }
+
   const flows = inOrder(model.flows);
   if (flows.length < model.flows.length) report('workflow-circular-needs', 'jobs that need each other in a circle cannot run on GitHub; the outputs of steps were not followed there');
   for (const flow of flows) {
@@ -1013,7 +1214,11 @@ export function followOutputs(model, { file, isClean, shellOf, report }) {
         break;
       }
     }
-    if (outputs.size > 0) needed.set(flow.name.toLowerCase(), { outputs, place: 0 });
+    if (outputs.size > 0) {
+      const entry = { outputs, place: 0 };
+      needed.set(flow.name.toLowerCase(), entry);
+      jobOutputs.set(flow.name.toLowerCase(), entry);
+    }
   }
-  return { scopes, envInjections };
+  return result(checkCallOutputs(model, jobOutputs));
 }
