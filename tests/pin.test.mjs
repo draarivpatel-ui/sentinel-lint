@@ -6,6 +6,7 @@ import { chmod, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EXIT_CODES, parseArgv, run, UsageError } from '../src/cli.mjs';
+import { formatPinJson } from '../src/pin.mjs';
 import { captureStream, makeTree } from './helpers.mjs';
 
 const FILE = '.github/workflows/ci.yml';
@@ -102,6 +103,26 @@ test('--write pins, the rule is quiet, and a second run asks nothing', async (t)
   assert.equal(scanned, EXIT_CODES.findings, 'only SECURITY.md is missing');
 });
 
+test('pin edits a workflow with ordinary capital letters and carets', async (t) => {
+  const text = [
+    'name: CI',
+    'on: push',
+    'permissions: {}',
+    'env:',
+    '  ENV: E^',
+    'jobs:',
+    '  build:',
+    '    runs-on: ubuntu-latest',
+    '    steps:',
+    '      - uses: octo/build@v4',
+    '      - run: echo "$ENV"',
+    '',
+  ].join('\n');
+  const { code, after } = await pinText(t, text);
+  assert.equal(code, EXIT_CODES.ok);
+  assert.equal(after, text.replace('octo/build@v4', `octo/build@${sha(1)} # v4.2.2`));
+});
+
 test('tags lead to the right commit and to the most exact version with few requests', async (t) => {
   const cases = [
     ['octo/build@v4', sha(1), 'v4.2.2', 1],
@@ -191,6 +212,9 @@ test('a line that cannot be edited safely is named and left', async (t) => {
     [`${steps('&x octo/build@v4')}        env: {A: *x}\n`, /YAML anchor/],
     [`${steps('octo/build@v4')}bad: "open\n`, /YAML of the file could not be read/],
     [steps('octo/build@v4').replace('push\n', 'push\r'), /unusual line breaks/],
+    [steps('octo/build@v4').replace('push\n', `push${String.fromCharCode(0x85)}\n`), /unusual line breaks/],
+    [steps('octo/build@v4').replace('push\n', `push${String.fromCharCode(0x2028)}\n`), /unusual line breaks/],
+    [steps('octo/build@v4').replace('push\n', `push${String.fromCharCode(0x2029)}\n`), /unusual line breaks/],
     [steps('octo/build'), /names no tag/],
     [steps('octo/${{ matrix.x }}@v4'), /not written as owner\/repo@ref/],
     [steps('slsa-framework/slsa-github-generator/.github/workflows/x.yml@v2.0.0'), /called by its version tag/],
@@ -338,6 +362,24 @@ test('--format json lists what was pinned and what was left', async (t) => {
   assert.deepEqual(report.summary, { written: false, complete: true, pinned: 1, left: 1, files: 1, host: 'api.github.com', requests: 3 });
   assert.deepEqual(report.pinned, [{ file: FILE, line: 7, column: 15, uses: 'octo/build@v4', kind: 'tag', commit: sha(1), version: 'v4.2.2' }]);
   assert.deepEqual([report.reportVersion, report.left[0].code, report.left[0].uses, report.incomplete], [1, 'branch', 'octo/both@main', []]);
+});
+
+
+test('pin json counts incomplete entries that were not listed', () => {
+  const incomplete = Array.from({ length: 100 }, (_, index) => ({ code: 'reader-limit', message: `part ${index} was not read` }));
+  const result = {
+    complete: false,
+    findings: [],
+    incomplete,
+    incompleteTruncated: 7,
+    summary: {},
+  };
+  const report = JSON.parse(formatPinJson({ files: [], fixed: [], skipped: [] }, result, {
+    write: false,
+    host: 'api.github.com',
+    stats: { requests: 0 },
+  }));
+  assert.equal(report.summary.incompleteTruncated, 7);
 });
 
 test('files are written like --fix writes them', async (t) => {

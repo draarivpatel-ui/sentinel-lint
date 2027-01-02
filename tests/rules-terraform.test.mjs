@@ -189,7 +189,7 @@ test('caps S3 public access block findings at 100 per file', async (t) => {
 });
 
 test('reads only the boolean spellings Terraform accepts', async (t) => {
-  const disabled = ['false', '"false"', '"0"', '"${false}"', '"${ false }"'];
+  const disabled = ['false', '"false"', '"0"', '"${false}"', '"${ false }"', '"${!true}"', '"${!(true)}"', '"${true && false}"', '"${false || false}"'];
   for (const value of disabled) {
     const result = await scanTree(t, {
       'main.tf': `resource "aws_ebs_volume" "data" { encrypted = ${value} }`,
@@ -197,7 +197,7 @@ test('reads only the boolean spellings Terraform accepts', async (t) => {
     assert.equal(byRule(result, 'terraform/unencrypted-ebs-volume').length, 1, value);
   }
 
-  const enabled = ['true', '"true"', '"1"', '"${true}"', '"${ true }"'];
+  const enabled = ['true', '"true"', '"1"', '"${true}"', '"${ true }"', '"${!false}"', '"${!!true}"', '"${true || false}"', '"${true && true}"'];
   for (const value of enabled) {
     const result = await scanTree(t, {
       'main.tf': `resource "aws_dms_replication_instance" "data" { publicly_accessible = ${value} }`,
@@ -205,7 +205,7 @@ test('reads only the boolean spellings Terraform accepts', async (t) => {
     assert.equal(byRule(result, 'terraform/dms-publicly-accessible').length, 1, value);
   }
 
-  const invalid = ['"FALSE"', '"False"', '"TRUE"', '"True"', '0', '1', '"${0}"', '"${1}"'];
+  const invalid = ['"FALSE"', '"False"', '"TRUE"', '"True"', '0', '1', '"${0}"', '"${1}"', '"${!0}"', '"${!1}"', '"${!var.enabled}"'];
   for (const value of invalid) {
     const result = await scanTree(t, {
       'main.tf': `resource "aws_ebs_volume" "data" { encrypted = ${value} }
@@ -214,6 +214,14 @@ resource "aws_dms_replication_instance" "data" { publicly_accessible = ${value} 
     assert.deepEqual(byRule(result, 'terraform/unencrypted-ebs-volume'), [], value);
     assert.deepEqual(byRule(result, 'terraform/dms-publicly-accessible'), [], value);
   }
+});
+
+test('trims a constant interpolation before its length guard', async (t) => {
+  const value = '"$' + '{' + ' '.repeat(300) + 'false' + ' '.repeat(300) + '}"';
+  const result = await scanTree(t, {
+    'main.tf': `resource "aws_ebs_volume" "data" { encrypted = ${value} }`,
+  });
+  assert.equal(byRule(result, 'terraform/unencrypted-ebs-volume').length, 1);
 });
 
 test('does not flag a private bucket ACL', async (t) => {

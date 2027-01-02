@@ -405,6 +405,11 @@ test('parseExtraArgs rejects an unknown or input overriding flag', () => {
   assert.throws(() => parseExtraArgs('--unknown value'), ActionInputError);
 });
 
+test('parseExtraArgs does not read the next flag as a missing value', () => {
+  assert.throws(() => parseExtraArgs('--include --quiet'), /args option "--include" needs a value; write --include=--quiet if that is the value/);
+  assert.throws(() => parseExtraArgs('--max-findings --color'), /args option "--max-findings" needs a value/);
+});
+
 test('escapeSummaryCell escapes markdown and HTML significant characters', () => {
   assert.equal(escapeSummaryCell('<a&b> | [x]\nnext'), '&lt;a&amp;b&gt; &#124; &#91;x&#93; next');
 });

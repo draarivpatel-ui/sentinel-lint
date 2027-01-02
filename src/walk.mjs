@@ -69,6 +69,7 @@ const GITHUB_SKIP_DIRS = new Set(['.git', 'node_modules']);
 const DOCKERFILE_ONLY_DIR = 'build';
 // Read early as well, or a file limit would report a policy that exists as missing.
 const POLICY_FILE = /^(?:\.github\/|docs\/)?security\.md$/i;
+const POLICY_CANDIDATES = Object.freeze(['security.md', '.github/security.md', 'docs/security.md']);
 const MAX_ENTRIES = 1_000_000;
 // The texts of all files stay in memory, so they have a limit too: 1 GB, and more
 // only when maxFiles is raised above its default. Trees, findings and the report
@@ -369,7 +370,7 @@ export async function walkRepository(root, options = {}) {
     if (isIncluded(relative)) await load(relative, location, resolvedTarget, {}, mappedTypes);
     else stats.ignoredSkipped = 1;
     stats.filesScanned = files.length;
-    return { root: resolvedRoot, rootType: 'file', files, diagnostics, stats, workflowsRead: false, unscanned: [] };
+    return { root: resolvedRoot, rootType: 'file', files, diagnostics, stats, workflowsRead: false, unscanned: [], policyFiles: [] };
   }
 
   const resolvedRoot = await reportRoot(resolvedTarget, true);
@@ -601,9 +602,30 @@ export async function walkRepository(root, options = {}) {
     }
   }
 
+  async function policyExists(relative) {
+    const upper = `${relative.slice(0, -'security.md'.length)}SECURITY.md`;
+    for (const probe of new Set([relative, upper])) {
+      const absolute = path.join(resolvedRoot, ...probe.split('/'));
+      try {
+        const real = await fs.realpath(absolute);
+        if (inside(resolvedRoot, real) && (await fs.stat(real)).isFile()) return true;
+      } catch {
+        // Try the other spelling.
+      }
+    }
+    return false;
+  }
+
+  const policyFiles = new Set();
+  for (const file of files) if (POLICY_FILE.test(file.path)) policyFiles.add(file.path.toLowerCase());
+  for (const entry of unscanned) if (!entry.isDirectory && POLICY_FILE.test(entry.relative)) policyFiles.add(entry.relative.toLowerCase());
+  for (const candidate of POLICY_CANDIDATES) {
+    if (!policyFiles.has(candidate) && await policyExists(candidate)) policyFiles.add(candidate);
+  }
+
   files.sort((left, right) => compareStrings(left.path, right.path));
   stats.filesScanned = files.length;
   reportUnusedFileTypePatterns();
 
-  return { root: resolvedRoot, rootType: 'directory', files, diagnostics, stats, workflowsRead, unscanned };
+  return { root: resolvedRoot, rootType: 'directory', files, diagnostics, stats, workflowsRead, unscanned, policyFiles: [...policyFiles].sort() };
 }

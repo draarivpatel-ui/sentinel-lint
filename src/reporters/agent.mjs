@@ -168,13 +168,15 @@ export function formatAgent(result, options = {}) {
   const baselineNote = result.baseline === undefined ? '' : `, ${result.baseline.known} baseline known`;
   out.push(`sentinel-lint ${inline(version, 40)}, threshold "${inline(threshold, 20)}"${baselineNote}.`);
 
-  if (incomplete.length > 0) {
+  const incompleteTotal = incomplete.length + (result.incompleteTruncated ?? 0);
+  if (incompleteTotal > 0) {
     out.push('');
-    out.push(`INCOMPLETE is not a pass: ${incomplete.length} ${plural(incomplete.length, 'part')} of the repository could not be checked.`);
-    for (const reason of incomplete.slice(0, 10)) {
+    out.push(`INCOMPLETE is not a pass: ${incompleteTotal} ${plural(incompleteTotal, 'part')} of the repository could not be checked.`);
+    const shown = Math.min(incomplete.length, 10);
+    for (const reason of incomplete.slice(0, shown)) {
       out.push(`- ${inline(reason.code, 80)}: \`${inlineOrNone(reason.message, MAX_MESSAGE)}\``);
     }
-    if (incomplete.length > 10) out.push(`- ... ${incomplete.length - 10} more`);
+    if (incompleteTotal > shown) out.push(`- ... ${incompleteTotal - shown} more`);
   }
 
   if (result.summary.omittedUnchanged !== undefined) {

@@ -124,3 +124,76 @@ test('long non-rule text after a marker is scanned quickly', () => {
   const elapsed = cpuNow() - started;
   assert.ok(elapsed < 1000, `ignore scan took ${elapsed.toFixed(0)} ms`);
 });
+
+test('a marker inside an ordinary source string hides nothing', () => {
+  const cases = [
+    ['a.js', 'const marker = "sentinel-ignore-next-line repo/dangerous-eval";\neval(a);\n'],
+    ['a.ts', "const marker = 'sentinel-ignore-next-line repo/dangerous-eval';\neval(a);\n"],
+    ['a.py', 'marker = "sentinel-ignore-next-line repo/dangerous-eval"\neval(a)\n'],
+    ['a.py', "marker = 'sentinel-ignore-file repo/dangerous-eval'\neval(a)\n"],
+  ];
+  for (const [path, text] of cases) {
+    const map = buildIgnoreMap(text, { path });
+    assert.equal(map.isSuppressed(2, 'repo/dangerous-eval'), false, path);
+    assert.equal(map.isFileIgnored('repo/dangerous-eval'), false, path);
+    assert.deepEqual(map.stringLines, [1], path);
+  }
+});
+
+test('comments and strings that may hold embedded comments still suppress', () => {
+  const cases = [
+    ['a.js', 'const marker = `sentinel-ignore-next-line repo/dangerous-eval`;\neval(a);\n'],
+    ['a.jsx', 'const marker = <>{/* sentinel-ignore-next-line repo/dangerous-eval */}</>;\neval(a);\n'],
+    ['a.py', 'marker = """sentinel-ignore-next-line repo/dangerous-eval"""\neval(a)\n'],
+    ['data.json', '{"marker":"sentinel-ignore-next-line repo/dangerous-eval"}\n{}\n'],
+    ['a.js', '// sentinel-ignore-next-line repo/dangerous-eval\neval(a);\n'],
+    ['a.js', '/* sentinel-ignore-next-line repo/dangerous-eval */\neval(a);\n'],
+    ['a.py', '# sentinel-ignore-next-line repo/dangerous-eval\neval(a)\n'],
+  ];
+  for (const [path, text] of cases) {
+    const map = buildIgnoreMap(text, { path });
+    assert.equal(map.isSuppressed(2, 'repo/dangerous-eval'), true, path);
+  }
+});
+
+test('an apostrophe in an earlier comment does not make a string marker count', () => {
+  const map = buildIgnoreMap(
+    "// don't try this\nconst marker = 'sentinel-ignore-next-line repo/dangerous-eval';\neval(a);\n",
+    { path: 'a.jsx' },
+  );
+  assert.equal(map.isSuppressed(3, 'repo/dangerous-eval'), false);
+});
+
+test('a quote inside a regular expression does not hide a following marker', () => {
+  const map = buildIgnoreMap(
+    "const pattern = /'/; // sentinel-ignore-line repo/dangerous-eval\n",
+    { path: 'a.js' },
+  );
+  assert.equal(map.isSuppressed(1, 'repo/dangerous-eval'), true);
+});
+
+const jsxTextMarkerCases = [
+  ['button text before a line comment', "return <button onClick={() => eval(html)}>Don't panic</button>; // sentinel-ignore-line repo/dangerous-eval -- it's our own text\n", 1, 'repo/dangerous-eval'],
+  ['button text before a block comment', "return <button onClick={() => eval(html)}>Don't panic</button>; /* sentinel-ignore-line repo/dangerous-eval -- it's our own text */\n", 1, 'repo/dangerous-eval'],
+  ['a token between apostrophes in JSX text', "return <p>Don't secret-token {/* sentinel-ignore-line repo/hardcoded-token */} it's</p>\n", 1, 'repo/hardcoded-token'],
+  ['a marker between apostrophes in JSX text', "return <p>Don't {/* sentinel-ignore-line repo/dangerous-eval */} it's</p>\n", 1, 'repo/dangerous-eval'],
+  ['measurement quotes in JSX text', 'return <p>6" pipe {/* sentinel-ignore-line repo/dangerous-eval */} 8" pipe</p>\n', 1, 'repo/dangerous-eval'],
+  ['measurement quotes after a fraction in JSX text', 'return <td>\u00bd" {/* sentinel-ignore-line repo/dangerous-eval */} \u00be"</td>\n', 1, 'repo/dangerous-eval'],
+  ['apostrophes after accented letters in JSX text', "return <p>caf\u00e9's {/* sentinel-ignore-line repo/dangerous-eval */} no\u00e9's</p>\n", 1, 'repo/dangerous-eval'],
+  ['a quote after a Hindi vowel sign in JSX text', 'return <p>\u0915\u0940" {/* sentinel-ignore-line repo/dangerous-eval */} \u0915\u0940"</p>\n', 1, 'repo/dangerous-eval'],
+  ['quotes between Japanese letters in JSX text', 'return <p>\u8a9e"\u5b57 {/* sentinel-ignore-line repo/dangerous-eval */} \u8a9e"\u5b57</p>\n', 1, 'repo/dangerous-eval'],
+  ['a quote in an element before a marker', "<a>x</a> <b>'</b> // sentinel-ignore-line repo/dangerous-eval -- it's text\n", 1, 'repo/dangerous-eval'],
+  ['a quote in a regular expression before a marker', "if (a) /'/.test(s); // sentinel-ignore-line repo/dangerous-eval -- it's text\n", 1, 'repo/dangerous-eval'],
+  ['a regular expression after a block before a marker', "if (a) {} /'/.test(s); // sentinel-ignore-line repo/dangerous-eval -- it's text\n", 1, 'repo/dangerous-eval'],
+  ['a next-line marker between apostrophes in JSX text', "return <p>Don't {/* sentinel-ignore-next-line repo/dangerous-eval */} it's</p>\neval(a);\n", 2, 'repo/dangerous-eval'],
+];
+
+for (const extension of ['jsx', 'tsx']) {
+  for (const [name, text, line, ruleId] of jsxTextMarkerCases) {
+    test(`${extension}: ${name} does not hide a real comment marker`, () => {
+      const map = buildIgnoreMap(text, { path: `a.${extension}` });
+      assert.equal(map.isSuppressed(line, ruleId), true);
+      assert.deepEqual(map.stringLines, []);
+    });
+  }
+}

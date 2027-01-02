@@ -14,6 +14,10 @@
       "type": "object",
       "additionalProperties": { "$ref": "#/definitions/count" }
     },
+    "incompleteTruncated": {
+      "description": "Incomplete reasons not listed because there were more than 100. Present only when the count is not zero.",
+      "$ref": "#/definitions/count"
+    },
     "tooLargeSkipped": {
       "description": "Files not read because they are over maxFileSize. Present only when the count is not zero.",
       "$ref": "#/definitions/count"

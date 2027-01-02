@@ -35,6 +35,10 @@ commas are accepted.
 }
 ```
 
+`failOn: "warning"`, an empty `include`, the booleans as shown and the two numeric
+limits are the defaults. The entries in `exclude`, `fileTypes`, `rules`,
+`plugins` and the trusted lists are examples, not defaults.
+
 Rule values are `info`, `warning`, `error`, `critical` or `off`. Unknown rule
 ids and unknown top level keys produce diagnostics instead of being ignored
 silently. Both `scan` and `rules` print configuration warnings to standard
@@ -223,11 +227,15 @@ A scan is incomplete when a finding could be missing:
 - a file with more findings of one rule than the rule lists. That is 50 for tokens and hidden characters and 100 for some other rules
 - a workflow script with text from outside in which a quote or a command substitution never closes, or with a here-document ending that shells read in different ways
 - a file that goes over a work limit, for example one that repeats a large block through YAML aliases or holds many quotes or lists that never close. For workflows there is also a limit on what all files of a scan together repeat through aliases. The container secret rule has its own limit for long paths, copies between stages and more than 1000 writes of secret data or file removals in one `RUN`
+- a workflow or action file in which the scripts that write step outputs or env values, with text from outside in reach, are over 50,000 characters together. No setting raises this limit. Move lines that write no output or env value into other steps, or split the workflow
 
-The result retains up to 100 incomplete reasons. The CLI notice, agent report
-and Action summary show the first 10 and count the rest. `summary.complete` is
-`false` in JSON and `executionSuccessful` is `false` in SARIF. To get a complete scan, raise the
-limit or put paths that you do not want to check into `exclude`. Files that
+The result retains up to 100 incomplete reasons. The CLI notice, terminal
+report, agent report and Action summary show the first 10 (3 with `--quiet`) and count the rest.
+JSON carries the number of unlisted reasons in `summary.incompleteTruncated`,
+and SARIF carries it in the invocation property `incompleteTruncated`.
+`summary.complete` is `false` in JSON and `executionSuccessful` is `false` in
+SARIF. To get a complete scan, follow the advice of the reason, raise the limit
+when one is named, or put paths that you do not want to check into `exclude`. Files that
 are excluded, binary files and other large files do not make a scan incomplete.
 
 Security relevant files are read before all others, so `maxFiles` never hides
@@ -472,7 +480,7 @@ a row stops the run. To check pins in CI,
 `--format json` lists `pinned` with `file`, `line`, `column`, `uses`, `kind`, `commit` and
 `version`, and `left` with a `code` and a `reason`. The codes are `branch`, `not-found`,
 `no-ref`, `not-literal`, `needs-tag`, `not-editable`, `not-written`, `lookup-failed` and
-`not-looked-up`.
+`not-looked-up`. `summary.incompleteTruncated`, present only when not zero, counts the incomplete reasons past the first 100.
 
 ## Baseline
 
@@ -722,3 +730,8 @@ A marker with nothing behind it suppresses every rule for its target. Text after
 cannot accidentally widen a suppression. If the text in front of `--` holds no
 rule id, for example because it is mistyped, the marker suppresses nothing and
 the scan says where it is.
+
+In JavaScript, TypeScript and Python files, a marker inside an ordinary
+one-line quoted string does not count, and the scan says the line where that
+happened; a marker inside a template string or a triple-quoted string still
+counts.

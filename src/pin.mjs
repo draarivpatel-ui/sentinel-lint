@@ -242,6 +242,7 @@ export function formatPinJson(plan, result, { write, host, stats }) {
       complete: isPinComplete(plan, result),
       pinned: plan.fixed.length,
       left: plan.skipped.length,
+      ...((result.incompleteTruncated ?? 0) === 0 ? {} : { incompleteTruncated: result.incompleteTruncated }),
       ...(result.baseline === undefined ? {} : { known: knownLeftNotice(result, withCopies(result), RULE, 'pin').count }),
       ...(result.summary.omittedUnchanged === undefined ? {} : { omittedUnchanged: result.summary.omittedUnchanged }),
       files: plan.files.length,

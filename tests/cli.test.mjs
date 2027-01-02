@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, symlink, writeFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { open, readFile, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { EXIT_CODES, UsageError, parseArgv, run } from '../src/cli.mjs';
 import { formatReport } from '../src/reporters/index.mjs';
 import { RULE_COUNT } from '../src/rules/index.mjs';
@@ -72,6 +75,64 @@ test('a clean repository exits zero', async (t) => {
   assert.match(result.stdout, /no findings/);
 });
 
+
+test('a stdout pipe that closes early does not print an EPIPE stack', async (t) => {
+  const root = await makeTree(t, DIRTY_TREE);
+  const bin = fileURLToPath(new URL('../bin/sentinel-lint.mjs', import.meta.url));
+  const child = spawn(process.execPath, [bin, 'scan', '.', '--sarif'], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
+  let stderr = '';
+  child.stderr.on('data', (chunk) => {
+    stderr += chunk;
+  });
+  await once(child.stdout, 'data');
+  child.stdout.destroy();
+  const [code] = await once(child, 'close');
+  assert.equal(code, EXIT_CODES.findings);
+  assert.doesNotMatch(stderr, /EPIPE|node:events/);
+});
+
+test('a stdout error that is not a closed pipe stays loud', async (t) => {
+  if (process.platform === 'win32') {
+    t.skip('the read only stdout form used here is Unix specific');
+    return;
+  }
+  const root = await makeTree(t, DIRTY_TREE);
+  const bin = fileURLToPath(new URL('../bin/sentinel-lint.mjs', import.meta.url));
+  const readOnly = await open('/dev/null', 'r');
+  const child = spawn(process.execPath, [bin, 'scan', '.'], { cwd: root, stdio: ['ignore', readOnly.fd, 'pipe'] });
+  let stderr = '';
+  child.stderr.on('data', (chunk) => {
+    stderr += chunk;
+  });
+  const [code] = await once(child, 'close');
+  await readOnly.close();
+  assert.equal(code, EXIT_CODES.findings);
+  assert.match(stderr, /EBADF/);
+});
+
+test('main attaches closed pipe handlers once', async () => {
+  const cliUrl = new URL('../src/cli.mjs', import.meta.url).href;
+  const script = `
+    process.argv = [process.execPath, 'sentinel-lint', '--version'];
+    const { main } = await import(${JSON.stringify(cliUrl)});
+    for (let index = 0; index < 12; index += 1) await main();
+    console.log('listeners', process.stdout.listenerCount('error'), process.stderr.listenerCount('error'));
+  `;
+  const child = spawn(process.execPath, ['--input-type=module', '--eval', script], { stdio: ['ignore', 'pipe', 'pipe'] });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.on('data', (chunk) => {
+    stdout += chunk;
+  });
+  child.stderr.on('data', (chunk) => {
+    stderr += chunk;
+  });
+  const [code] = await once(child, 'close');
+  assert.equal(code, EXIT_CODES.ok);
+  assert.match(stdout, /listeners 1 1/);
+  assert.doesNotMatch(stderr, /MaxListenersExceededWarning/);
+});
+
 test('a repository with an error finding exits one', async (t) => {
   const root = await makeTree(t, DIRTY_TREE);
   const result = await runCli(['scan', '.'], root);
@@ -101,6 +162,53 @@ test('--terminal is a shorthand for the terminal reporter', async (t) => {
   assert.equal(result.code, EXIT_CODES.findings);
   assert.match(result.stdout, /repo\/dangerous-eval/);
   assert.equal(result.stdout.trimStart().startsWith('{'), false);
+});
+
+
+test('terminal color follows an interactive stream unless disabled', async (t) => {
+  const root = await makeTree(t, DIRTY_TREE);
+  const runWithTerminal = async (argv = [], env = {}) => {
+    const stdout = captureStream();
+    stdout.isTTY = true;
+    stdout.columns = 80;
+    stdout.rows = 24;
+    const stderr = captureStream();
+    const code = await run(['scan', '.', ...argv], { stdout, stderr, cwd: root, env });
+    return { code, stdout: stdout.text(), stderr: stderr.text() };
+  };
+
+  const colored = await runWithTerminal();
+  assert.equal(colored.code, EXIT_CODES.findings);
+  assert.match(colored.stdout, /\u001b\[31mERROR/);
+
+  const disabled = await runWithTerminal([], { NO_COLOR: '1' });
+  assert.equal(disabled.code, EXIT_CODES.findings);
+  assert.doesNotMatch(disabled.stdout, /\u001b\[/);
+
+  const forceZero = await runWithTerminal([], { FORCE_COLOR: '0' });
+  assert.equal(forceZero.code, EXIT_CODES.findings);
+  assert.doesNotMatch(forceZero.stdout, /\u001b\[/);
+
+  const dumbTerminal = await runWithTerminal([], { TERM: 'dumb' });
+  assert.equal(dumbTerminal.code, EXIT_CODES.findings);
+  assert.doesNotMatch(dumbTerminal.stdout, /\u001b\[/);
+
+  const forcedOff = await runWithTerminal(['--no-color']);
+  assert.equal(forcedOff.code, EXIT_CODES.findings);
+  assert.doesNotMatch(forcedOff.stdout, /\u001b\[/);
+});
+
+test('automatic terminal color stays out of report files', async (t) => {
+  const root = await makeTree(t, DIRTY_TREE);
+  const stdout = captureStream();
+  stdout.isTTY = true;
+  stdout.columns = 100;
+  stdout.rows = 30;
+  const stderr = captureStream();
+  const code = await run(['scan', '.', '--output', 'terminal-report.txt'], { stdout, stderr, cwd: root, env: {} });
+  assert.equal(code, EXIT_CODES.findings);
+  const report = await readFile(path.join(root, 'terminal-report.txt'), 'utf8');
+  assert.doesNotMatch(report, /\u001b\[/);
 });
 
 test('--format json writes a parseable report and a stderr summary', async (t) => {
@@ -250,6 +358,67 @@ test('malformed command line globs are usage errors even in an empty folder', as
     assert.match(result.stderr, new RegExp(`${option}.*invalid glob`));
     assert.equal(result.stdout, '');
   }
+});
+
+test('an included file list does not claim that an existing policy is missing', async (t) => {
+  const root = await makeTree(t, DIRTY_TREE);
+  const result = await runCli(['scan', '.', '--include', '**/*.js'], root);
+  assert.equal(result.code, EXIT_CODES.findings);
+  assert.doesNotMatch(result.stdout, /repo\/missing-security-policy/);
+});
+
+test('excluding docs does not hide a missing policy', async (t) => {
+  const root = await makeTree(t, {
+    'src/app.js': 'eval("x");\n',
+    'docs/readme.md': '# docs\n',
+  });
+  const result = await runCli(['scan', '.', '--exclude', 'docs/**'], root);
+  assert.equal(result.code, EXIT_CODES.findings);
+  assert.match(result.stdout, /repo\/missing-security-policy/);
+});
+
+test('an excluded disclosure policy still counts', async (t) => {
+  const root = await makeTree(t, {
+    'src/app.js': 'eval("x");\n',
+    'docs/SECURITY.md': '# Security\n',
+  });
+  const result = await runCli(['scan', '.', '--exclude', 'docs/**'], root);
+  assert.equal(result.code, EXIT_CODES.findings);
+  assert.doesNotMatch(result.stdout, /repo\/missing-security-policy/);
+});
+
+test('an include list does not hide a missing policy', async (t) => {
+  const root = await makeTree(t, { 'src/app.js': 'eval("x");\n' });
+  const result = await runCli(['scan', '.', '--include', '**/*.js'], root);
+  assert.equal(result.code, EXIT_CODES.findings);
+  assert.match(result.stdout, /repo\/missing-security-policy/);
+});
+
+test('an include list that matches nothing still reports a missing policy', async (t) => {
+  const root = await makeTree(t, { 'src/app.js': 'eval("x");\n' });
+  const result = await runCli(['scan', '.', '--include', '**/*.tf'], root);
+  assert.equal(result.code, EXIT_CODES.findings);
+  assert.match(result.stdout, /repo\/missing-security-policy/);
+});
+
+test('a policy link outside the root does not count', async (t) => {
+  const base = await makeTree(t, {
+    'repo/src/app.js': 'eval("x");\n',
+    'outside-policy.md': '# Security\n',
+  });
+  const root = path.join(base, 'repo');
+  try {
+    await symlink('../outside-policy.md', path.join(root, 'SECURITY.md'));
+  } catch (error) {
+    if (process.platform === 'win32' && (error.code === 'EPERM' || error.code === 'EACCES')) {
+      t.skip('this Windows account may not create links');
+      return;
+    }
+    throw error;
+  }
+  const result = await runCli(['scan', '.'], root);
+  assert.equal(result.code, EXIT_CODES.findings);
+  assert.match(result.stdout, /repo\/missing-security-policy/);
 });
 
 test('an unknown format is rejected', async (t) => {

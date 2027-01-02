@@ -209,8 +209,11 @@ function readAssignments(text, names, listNames = names, initialBlock = null, ba
       } else if (pending !== null) {
         pending.text = value;
         // A template with only one interpolation gives the value itself to HCL.
-        const unwrapped = value === undefined ? /^\$\{~?\s*(true|false)\s*~?\}$/.exec(raw) : null;
-        if (unwrapped !== null) pending.word = unwrapped[1];
+        const unwrapped = value === undefined && raw.startsWith('${') && raw.endsWith('}') ? raw.slice(2, -1).replace(/^~/, '').replace(/~$/, '') : null;
+        if (unwrapped !== null) {
+          const constant = constantBooleanExpression(unwrapped);
+          if (constant !== undefined) pending.word = String(constant);
+        }
         literal = pending;
       } else if (head.length > 0) head.push({ value });
       // Only the keys of an object can stand in quotes.
@@ -424,6 +427,79 @@ function settingsOf(ctx, names) {
     settings.set(ctx.file, found);
   }
   return found.filter((assignment) => names.has(assignment.name));
+}
+
+/** The value of a constant boolean expression, or undefined when any part is not constant. */
+function constantBooleanExpression(source) {
+  const expression = source.trim();
+  if (expression.length > 256) return undefined;
+  let index = 0;
+  const space = () => {
+    while (/\s/.test(expression[index] ?? '')) index += 1;
+  };
+  const wordBoundary = (at) => !/[A-Za-z0-9_]/.test(expression[at] ?? '');
+
+  function primary() {
+    space();
+    if (expression.startsWith('true', index) && wordBoundary(index + 4)) {
+      index += 4;
+      return true;
+    }
+    if (expression.startsWith('false', index) && wordBoundary(index + 5)) {
+      index += 5;
+      return false;
+    }
+    if (expression[index] === '(') {
+      index += 1;
+      const value = or();
+      space();
+      if (value !== undefined && expression[index] === ')') {
+        index += 1;
+        return value;
+      }
+    }
+    return undefined;
+  }
+
+  function unary() {
+    space();
+    let flipped = false;
+    while (expression[index] === '!') {
+      flipped = !flipped;
+      index += 1;
+      space();
+    }
+    const value = primary();
+    return value === undefined ? undefined : flipped ? !value : value;
+  }
+
+  function and() {
+    let value = unary();
+    for (;;) {
+      space();
+      if (!expression.startsWith('&&', index)) return value;
+      index += 2;
+      const right = unary();
+      if (value === undefined || right === undefined) return undefined;
+      value &&= right;
+    }
+  }
+
+  function or() {
+    let value = and();
+    for (;;) {
+      space();
+      if (!expression.startsWith('||', index)) return value;
+      index += 2;
+      const right = and();
+      if (value === undefined || right === undefined) return undefined;
+      value ||= right;
+    }
+  }
+
+  const value = or();
+  space();
+  return value !== undefined && index === expression.length ? value : undefined;
 }
 
 /** The boolean Terraform gets for a bare value, or for the string spellings HCL allows. */

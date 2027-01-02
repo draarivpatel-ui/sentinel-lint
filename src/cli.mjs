@@ -23,7 +23,7 @@ import { resolveRules, scan } from './engine.mjs';
 import { assertValidGlob } from './globs.mjs';
 import { formatReport, REPORTER_NAMES } from './reporters/index.mjs';
 import { BASELINE_NAME, firstFindings, nextStep } from './reporters/overview.mjs';
-import { formatOmissions, needsOverview } from './reporters/terminal.mjs';
+import { formatOmissions, needsOverview, supportsColor } from './reporters/terminal.mjs';
 import { readRepositoryName } from './repository-name.mjs';
 import { applyFixes, byPosition, FIXABLE_RULES, formatFixDiff, formatFixSummary, planFixes } from './fix.mjs';
 import { ApiSettingsError, createLookup, readApiSettings } from './github-refs.mjs';
@@ -409,11 +409,13 @@ export function exitCodeFor(result, threshold) {
 
 /** Text for stderr that names what a scan could not check. */
 export function incompleteNotice(result, limit = 10) {
-  const lines = [`sentinel-lint: scan incomplete, ${result.incomplete.length} ${result.incomplete.length === 1 ? 'part' : 'parts'} could not be checked:`];
-  for (const reason of result.incomplete.slice(0, limit)) {
+  const total = result.incomplete.length + (result.incompleteTruncated ?? 0);
+  const lines = [`sentinel-lint: scan incomplete, ${total} ${total === 1 ? 'part' : 'parts'} could not be checked:`];
+  const shown = Math.min(result.incomplete.length, limit);
+  for (const reason of result.incomplete.slice(0, shown)) {
     lines.push(`sentinel-lint:   ${singleLine(reason.code)}: ${singleLine(reason.message)}`);
   }
-  if (result.incomplete.length > limit) lines.push(`sentinel-lint:   ... ${result.incomplete.length - limit} more`);
+  if (total > shown) lines.push(`sentinel-lint:   ... ${total - shown} more`);
   return `${lines.join('\n')}\n`;
 }
 
@@ -604,7 +606,7 @@ async function commandScan(options, io) {
     fixable,
     version: VERSION,
     quiet: options.quiet,
-    color: options.color ?? undefined,
+    color: options.color ?? ((options.output === null || options.output === '-') ? supportsColor(io.stdout, io.env) : false),
     failOn: threshold,
     recheck: {
       ...scanOptions(options, io),
@@ -898,11 +900,24 @@ export async function run(argv, io = {}) {
   }
 }
 
+const CLOSED_PIPE_CODES = new Set(['EPIPE', 'ENOTCONN', 'ERR_STREAM_DESTROYED', 'ERR_STREAM_WRITE_AFTER_END']);
+const closedPipeStreams = new WeakSet();
+
+function ignoreClosedPipe(stream) {
+  if (closedPipeStreams.has(stream)) return;
+  closedPipeStreams.add(stream);
+  stream.on('error', (error) => {
+    if (!CLOSED_PIPE_CODES.has(error?.code)) throw error;
+  });
+}
+
 /**
  * Entry point used by bin/sentinel-lint.mjs.
  * @returns {Promise<void>}
  */
 export async function main() {
+  ignoreClosedPipe(process.stdout);
+  ignoreClosedPipe(process.stderr);
   const code = await run(process.argv.slice(2));
   process.exitCode = code;
 }

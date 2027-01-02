@@ -11,9 +11,9 @@ import { chmod, link as hardLink, mkdir, readFile, symlink, writeFile } from 'no
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildStepSummary, runGitHubAction } from '../bin/github-action.mjs';
-import { EXIT_CODES, run } from '../src/cli.mjs';
+import { EXIT_CODES, incompleteNotice, run } from '../src/cli.mjs';
 import { scan } from '../src/engine.mjs';
-import { formatJson, formatSarif, formatTerminal } from '../src/reporters/index.mjs';
+import { formatAgent, formatJson, formatSarif, formatTerminal } from '../src/reporters/index.mjs';
 import { defineRule } from '../src/rule-api.mjs';
 import { loadBuiltinRules } from '../src/rules/index.mjs';
 import { walkRepository } from '../src/walk.mjs';
@@ -437,6 +437,107 @@ for (const [name, tree] of Object.entries(LIMITED)) {
     }
   });
 }
+
+function occurrences(text, needle) {
+  return text.split(needle).length - 1;
+}
+
+test('a repeated work limit names each file once in every report', async (t) => {
+  const text = LIMITED.compose['compose.yml'];
+  const result = await scanTree(t, { 'a/compose.yml': text, 'b/compose.yml': text });
+  const expected = [
+    'a/compose.yml: YAML reader limit reached; later content was not analyzed',
+    'b/compose.yml: YAML reader limit reached; later content was not analyzed',
+  ];
+  assert.deepEqual(result.incomplete.map((entry) => entry.message).sort(), expected);
+  assert.deepEqual(result.diagnostics.filter((entry) => entry.code === 'yaml-work-limit').map((entry) => entry.message).sort(), expected);
+  assert.ok(result.incomplete.filter((entry) => entry.code === 'yaml-work-limit').every((entry) => entry.ruleId === undefined));
+  assert.ok(result.diagnostics.filter((entry) => entry.code === 'yaml-work-limit').every((entry) => entry.ruleId === undefined));
+  for (const message of expected) assert.equal(occurrences(formatTerminal(result), message), 1, message);
+  const json = JSON.parse(formatJson(result));
+  assert.deepEqual(json.incomplete.map((entry) => entry.message).sort(), expected);
+  assert.deepEqual(json.diagnostics.filter((entry) => entry.code === 'yaml-work-limit').map((entry) => entry.message).sort(), expected);
+  const notifications = JSON.parse(formatSarif(result)).runs[0].invocations[0].toolExecutionNotifications;
+  const sarifMessages = notifications.filter((entry) => entry.descriptor.id === 'yaml-work-limit').map((entry) => entry.message.text).sort();
+  assert.deepEqual(sarifMessages, expected);
+});
+
+test('actions/expression-dataflow shell work limits name their workflow files', async (t) => {
+  const wideRun = `echo start;${'echo ok;'.repeat(8000)} echo $PR_TITLE`;
+  const workflow = [
+    'on: pull_request',
+    'permissions: {}',
+    'jobs:',
+    '  a:',
+    '    runs-on: ubuntu-latest',
+    '    steps:',
+    '      - env:',
+    '          PR_TITLE: ${{ github.event.pull_request.title }}',
+    '        run: |',
+    `          ${wideRun}`,
+    '',
+  ].join('\n');
+  const first = '.github/workflows/first.yml';
+  const second = '.github/workflows/second.yml';
+  const result = await scanTree(t, { [first]: workflow, [second]: workflow });
+  const expected = [
+    `${first}: shell parser work limit reached; later shell text was not analyzed`,
+    `${second}: shell parser work limit reached; later shell text was not analyzed`,
+  ];
+  assert.deepEqual(result.incomplete.filter((entry) => entry.code === 'shell-parser-work-limit').map((entry) => entry.message).sort(), expected);
+  assert.deepEqual(result.diagnostics.filter((entry) => entry.code === 'shell-parser-work-limit').map((entry) => entry.message).sort(), expected);
+});
+
+test('work-limit reasons are unique before report caps and say how many are missing', async (t) => {
+  const text = LIMITED.compose['compose.yml'];
+  const tree = {};
+  for (let index = 0; index < 150; index += 1) tree[`c${String(index).padStart(3, '0')}/compose.yml`] = text;
+  const result = await scanTree(t, tree);
+  const reasons = result.incomplete.filter((entry) => entry.code === 'yaml-work-limit');
+  assert.equal(reasons.length, 100);
+  assert.equal(result.incompleteTruncated, 50);
+  assert.equal(new Set(reasons.map((entry) => entry.message)).size, reasons.length);
+  assert.ok(reasons.every((entry) => /^c\d{3}\/compose\.yml: YAML reader limit reached/.test(entry.message)));
+
+  const terminal = formatTerminal(result);
+  assert.match(terminal, /INCOMPLETE SCAN: 150 parts of this repository could not be checked/);
+  assert.match(terminal, /\.\.\. 140 more/);
+  const json = JSON.parse(formatJson(result));
+  assert.equal(json.incomplete.length, 100);
+  assert.equal(json.summary.incompleteTruncated, 50);
+  const sarif = JSON.parse(formatSarif(result));
+  const [invocation] = sarif.runs[0].invocations;
+  assert.equal(invocation.executionSuccessful, false);
+  assert.equal(invocation.properties.incompleteTruncated, 50);
+  assert.match(incompleteNotice(result), /scan incomplete, 150 parts could not be checked[^]*\.\.\. 140 more/);
+  assert.match(formatAgent(result), /INCOMPLETE is not a pass: 150 parts of the repository could not be checked[^]*\.\.\. 140 more/);
+  const summary = buildStepSummary(result, { failOn: 'high' }, 4);
+  assert.match(summary, /The scan is incomplete\. This is not a pass\./);
+  assert.match(summary, /- 140 more/);
+});
+
+test('a workflow output work limit exits as an incomplete scan', async (t) => {
+  const writes = Array.from({ length: 520 }, (_, index) => `          echo "k${index}=$B" >> "$GITHUB_OUTPUT"`);
+  const workflow = [
+    'on: pull_request',
+    'permissions: {}',
+    'jobs:',
+    '  a:',
+    '    runs-on: ubuntu-latest',
+    '    steps:',
+    '      - id: t',
+    '        env:',
+    '          B: ${{ github.event.pull_request.title }}',
+    '        run: |',
+    ...writes,
+    `          echo ${'ok '.repeat(20_000)}`,
+    '',
+  ].join('\n');
+  const root = await makeTree(t, { ...POLICY, [WORKFLOW]: workflow });
+  const result = await cli(['scan', '.'], root);
+  assert.equal(result.code, EXIT_CODES.incomplete);
+  assert.match(result.stdout, /workflow-output-work-limit/);
+});
 
 test('SARIF retains incomplete reasons when warnings fill the diagnostic limit', async (t) => {
   const rule = defineRule({

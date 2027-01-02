@@ -222,6 +222,7 @@ export function toSarif(result, options = {}) {
             properties: {
               filesScanned: result.summary.filesScanned,
               complete: incomplete.length === 0,
+              ...((result.incompleteTruncated ?? 0) === 0 ? {} : { incompleteTruncated: result.incompleteTruncated }),
               suppressed: result.summary.suppressed,
               ...(large === null ? {} : { tooLargeSkipped: large.count, sizeLimitMessage: large.message }),
             },

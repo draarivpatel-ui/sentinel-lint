@@ -133,6 +133,8 @@ Every rule needs at least:
 Use the helpers in `tests/helpers.mjs`:
 
 ```js
+import test from 'node:test';
+import assert from 'node:assert/strict';
 import { byRule, scanTree } from './helpers.mjs';
 
 test('my rule flags the bad shape', async (t) => {

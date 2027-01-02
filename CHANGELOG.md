@@ -4,10 +4,29 @@ All notable changes to sentinel-lint are documented in this file. The format is 
 
 ## [Unreleased]
 
+## [0.24.0] - 2027-01-03
+
 ### Added
 
 - Added `terraform/s3-public-access-block-incomplete` (CWE-732), which reports an S3 public access block that sets `block_public_policy`, `ignore_public_acls` or `restrict_public_buckets` to false. Contributed by [@Valoux-sec](https://github.com/Valoux-sec) in [#336](https://github.com/draarivpatel-ui/sentinel-lint/pull/336).
 - Added `terraform/dynamodb-deletion-protection-disabled` (CWE-732), which reports an `aws_dynamodb_table` that explicitly turns deletion protection off. Contributed by [@AdityaCodesIt](https://github.com/AdityaCodesIt) in [#339](https://github.com/draarivpatel-ui/sentinel-lint/pull/339).
+
+### Changed
+
+- The terminal report now uses color on an interactive terminal, and in a pipe with `FORCE_COLOR=1`. `NO_COLOR` or `--no-color` turns it off. Report files, JSON, SARIF and the agent report get no automatic color.
+- A limit on following the outputs or environment writes of workflow steps now makes the scan incomplete, so the command and the Action end with exit code 4 when no finding reaches the threshold.
+
+### Fixed
+
+- A `SECURITY.md` that exists is no longer reported as missing when it is excluded, not included, or a link to a file inside the scanned folder, or when you scan the `.github` folder.
+- A reader work limit that several rules report for the same file is listed once, without a rule id. Shell reader limits from `actions/expression-dataflow` name their workflow file.
+- Past 100 incomplete reasons, reports now count the rest. JSON, including `pin --format json`, and SARIF carry `incompleteTruncated`.
+- Closing the output pipe early, as `| head` can, no longer prints an internal stack, and the command keeps its own exit code.
+- In the GitHub Action, an `args` option that needs a value no longer takes a following `--` flag as that value. The step fails with a usage error. Write a value that starts with two dashes as `--name=value`.
+- A Terraform `"${ }"` value made only of `true`, `false`, `!`, `&&`, `||` and parentheses, such as `"${!true}"`, is read as the boolean it gives, so some switched off settings are found for the first time.
+- A glob pattern with many stars in one path component no longer takes very long to match. Which paths it matches stays the same.
+- Ignore markers inside ordinary one-line strings in JavaScript, TypeScript and Python no longer suppress findings, and the scan says where such a marker is.
+- Plugin finding end positions outside the file or before the start are left out of reports.
 
 ## [0.23.0] - 2027-01-02
 
@@ -597,7 +616,8 @@ A security release. Update if you use sentinel-lint to block pull requests.
 - Repositories using external fetch or browser MCP servers beside privileged filesystem, shell or git servers may see new findings. Prefer read-only or sandboxed server configuration.
 - Safer double-quoted env references remain accepted, but unsafe unquoted, command-position, eval, source and shell `-c` uses can now fail scans at error severity.
 
-[Unreleased]: https://github.com/draarivpatel-ui/sentinel-lint/compare/v0.23.0...HEAD
+[Unreleased]: https://github.com/draarivpatel-ui/sentinel-lint/compare/v0.24.0...HEAD
+[0.24.0]: https://github.com/draarivpatel-ui/sentinel-lint/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/draarivpatel-ui/sentinel-lint/compare/v0.22.1...v0.23.0
 [0.22.1]: https://github.com/draarivpatel-ui/sentinel-lint/compare/v0.22.0...v0.22.1
 [0.22.0]: https://github.com/draarivpatel-ui/sentinel-lint/compare/v0.21.0...v0.22.0

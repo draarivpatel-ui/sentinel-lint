@@ -2689,6 +2689,8 @@ reported. That is also true for a `const` that holds a regular expression, when
 no parameter, import or other variable of the file has the same name.
 
 ```js
+import { exec, execFile } from 'node:child_process';
+
 // finding
 exec(`convert ${userPath} out.png`);
 
@@ -2857,6 +2859,8 @@ Loading untrusted YAML with an unsafe loader can construct arbitrary Python
 objects, potentially resulting in code execution.
 
 ```python
+import yaml
+
 # finding
 yaml.load(content)
 yaml.load(content, Loader=yaml.Loader)
