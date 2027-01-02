@@ -3778,6 +3778,30 @@ or resources that use the same names, such as `ttl { enabled = false }` or
 and expressions are not resolved, unless a plain value settles the expression, as in
 `false && var.on`. Findings are capped at 100 per file.
 
+## terraform/dynamodb-deletion-protection-disabled
+
+Severity: `warning` | CWE: CWE-732 | Applies to: `**/*.tf`
+
+Flags `deletion_protection_enabled = false` on an `aws_dynamodb_table` resource.
+Without deletion protection, an accidental `terraform destroy` or a click in
+the AWS console can delete the table and its data.
+
+```hcl
+# finding
+resource "aws_dynamodb_table" "sessions" {
+  deletion_protection_enabled = false
+}
+
+# clean
+resource "aws_dynamodb_table" "sessions" {
+  deletion_protection_enabled = true
+}
+```
+
+Set `deletion_protection_enabled = true` to protect the table. The rule also
+flags the string `"false"` and skips missing settings and variables. It checks
+only the table itself. Point-in-time recovery has a separate rule.
+
 ## terraform/dynamodb-pitr-disabled
 
 Severity: `warning` | CWE: CWE-770 | Applies to: `**/*.tf`

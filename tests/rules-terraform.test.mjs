@@ -459,6 +459,66 @@ test('caps S3 bucket versioning findings at 100 per file', async (t) => {
   assert.ok(result.diagnostics.some((d) => d.code === 'finding-limit'));
 });
 
+const DYNAMODB_DELETION_RULE_ID = 'terraform/dynamodb-deletion-protection-disabled';
+
+test('flags boolean and quoted false at the DynamoDB deletion protection assignment', async (t) => {
+  const result = await scanTree(t, {
+    'main.tf': `resource "aws_dynamodb_table" "data" {
+  name = "app-data"
+  deletion_protection_enabled = false
+}
+resource "aws_dynamodb_table" "quoted" {
+  deletion_protection_enabled = "false"
+}
+`,
+  });
+  const findings = byRule(result, DYNAMODB_DELETION_RULE_ID);
+  assert.deepEqual(findings.map((f) => [f.line, f.column]), [[3, 3], [6, 3]]);
+  assert.equal(findings[0].severity, 'warning');
+  assert.equal(findings[0].cwe, 'CWE-732');
+  assert.match(findings[0].message, /deletion_protection_enabled = false/);
+});
+
+test('ignores enabled, missing and variable deletion protection and separate recovery settings', async (t) => {
+  const result = await scanTree(t, {
+    'main.tf': `resource "aws_dynamodb_table" "safe" { deletion_protection_enabled = true }
+resource "aws_dynamodb_table" "defaulted" { name = "defaulted" }
+resource "aws_dynamodb_table" "variable" { deletion_protection_enabled = var.deletion_protection }
+resource "aws_dynamodb_table" "recovery" { point_in_time_recovery { enabled = false } }
+`,
+  });
+  assert.deepEqual(byRule(result, DYNAMODB_DELETION_RULE_ID), []);
+});
+
+test('only checks deletion protection directly on DynamoDB table resources in Terraform files', async (t) => {
+  const result = await scanTree(t, {
+    'main.tf': `resource "aws_dynamodb_table" "data" {
+  # deletion_protection_enabled = false
+  /* deletion_protection_enabled = false */
+  description = "deletion_protection_enabled = false"
+  note = <<-EOT
+    deletion_protection_enabled = false
+  EOT
+  replica { deletion_protection_enabled = false }
+}
+data "aws_dynamodb_table" "read" { deletion_protection_enabled = false }
+module "table" { deletion_protection_enabled = false }
+resource "aws_db_instance" "other" { deletion_protection_enabled = false }
+`,
+    'example.txt': 'resource "aws_dynamodb_table" "ignored" { deletion_protection_enabled = false }',
+  });
+  assert.deepEqual(byRule(result, DYNAMODB_DELETION_RULE_ID), []);
+});
+
+test('caps DynamoDB deletion protection findings at 100 per file', async (t) => {
+  const result = await scanTree(t, {
+    'main.tf': Array.from({ length: 105 }, (_, i) =>
+      `resource "aws_dynamodb_table" "table_${i}" { deletion_protection_enabled = false }`).join('\n'),
+  });
+  assert.equal(byRule(result, DYNAMODB_DELETION_RULE_ID).length, 100);
+  assert.ok(result.diagnostics.some((d) => d.code === 'finding-limit'));
+});
+
 const DYNAMODB_PITR_RULE_ID = 'terraform/dynamodb-pitr-disabled';
 
 test('flags DynamoDB tables that explicitly disable point-in-time recovery', async (t) => {

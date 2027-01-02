@@ -4,6 +4,10 @@ All notable changes to sentinel-lint are documented in this file. The format is 
 
 ## [Unreleased]
 
+### Added
+
+- Added `terraform/dynamodb-deletion-protection-disabled` (CWE-732) to warn when an `aws_dynamodb_table` explicitly disables deletion protection.
+
 ## [0.22.1] - 2027-01-01
 
 ### Fixed
