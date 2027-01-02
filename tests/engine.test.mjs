@@ -147,6 +147,28 @@ test('an out of range column is clamped to the line end', async (t) => {
   assert.equal(result.findings[0].column, 3);
 });
 
+
+test('end positions outside a file or before the start are left out', async (t) => {
+  const rule = fileRule('demo/end-positions', () => [
+    { line: 1, column: 1, message: 'wide', endColumn: 3 },
+    { line: 1, column: 1, message: 'far', endLine: 2, endColumn: 1 },
+    { line: 1, column: 1, message: 'before-line', endLine: 0, endColumn: 1 },
+    { line: 1, column: 2, message: 'before-column', endLine: 1, endColumn: 1 },
+    { line: 1, column: 1, message: 'valid', endLine: 1, endColumn: 2 },
+  ]);
+  const result = await scanTree(t, { 'note.txt': 'x' }, { rules: [rule] });
+  assert.deepEqual(
+    result.findings.map((finding) => [finding.message, finding.endLine ?? null, finding.endColumn ?? null]),
+    [
+      ['before-line', null, 1],
+      ['far', null, 1],
+      ['valid', 1, 2],
+      ['wide', null, null],
+      ['before-column', 1, null],
+    ],
+  );
+});
+
 test('duplicate findings from one rule are reported once', async (t) => {
   const rule = fileRule('demo/duplicate', () => [
     { line: 1, column: 1, message: 'same' },

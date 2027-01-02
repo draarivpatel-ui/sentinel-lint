@@ -415,8 +415,9 @@ export async function scan(options = {}) {
     let line = Number.isInteger(partial.line) && partial.line > 0 ? partial.line : 1;
     let column = Number.isInteger(partial.column) && partial.column > 0 ? partial.column : 1;
 
+    const fileLines = file === null ? null : linesFor(file);
     if (file !== null) {
-      const maxLine = Math.max(1, lineCount ?? 1);
+      const maxLine = Math.max(1, lineCount ?? fileLines.length);
       if (line > maxLine) {
         stats.ruleErrors += 1;
         pushDiagnostic({
@@ -426,7 +427,7 @@ export async function scan(options = {}) {
         });
         return;
       }
-      const lineText = (linesFor(file)[line - 1] ?? '');
+      const lineText = (fileLines[line - 1] ?? '');
       if (column > lineText.length + 1) column = lineText.length + 1;
     }
 
@@ -474,11 +475,28 @@ export async function scan(options = {}) {
       finding.related = related;
     }
 
-    if (Number.isInteger(partial.endLine) && partial.endLine >= line) {
-      finding.endLine = partial.endLine;
-    }
-    if (Number.isInteger(partial.endColumn) && partial.endColumn > 0) {
-      finding.endColumn = partial.endColumn;
+    if (file === null) {
+      if (Number.isInteger(partial.endLine) && partial.endLine >= line) {
+        finding.endLine = partial.endLine;
+      }
+      if (Number.isInteger(partial.endColumn) && partial.endColumn > 0) {
+        finding.endColumn = partial.endColumn;
+      }
+    } else {
+      const maxLine = Math.max(1, lineCount ?? fileLines.length);
+      if (Number.isInteger(partial.endLine) && partial.endLine >= line && partial.endLine <= maxLine) {
+        finding.endLine = partial.endLine;
+      }
+      const endLine = finding.endLine ?? line;
+      const endLineText = fileLines[endLine - 1] ?? '';
+      if (
+        Number.isInteger(partial.endColumn) &&
+        partial.endColumn > 0 &&
+        partial.endColumn <= endLineText.length + 1 &&
+        (endLine > line || partial.endColumn >= column)
+      ) {
+        finding.endColumn = partial.endColumn;
+      }
     }
 
     list(finding, key);

@@ -19,6 +19,7 @@ All notable changes to sentinel-lint are documented in this file. The format is 
 - A Terraform `"${ }"` value made only of `true`, `false`, `!`, `&&`, `||` and parentheses, such as `"${!true}"`, is read as the boolean it gives, so some switched off settings are found for the first time.
 - Glob patterns with many stars in one path component now match in linear time, without changing which paths they match.
 - Ignore markers inside ordinary one-line strings in JavaScript, TypeScript and Python no longer suppress findings.
+- Plugin finding end positions outside the file or before the start are left out of reports.
 
 ## [0.23.0] - 2027-01-02
 
