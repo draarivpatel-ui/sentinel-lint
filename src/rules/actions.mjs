@@ -352,9 +352,16 @@ const expressionDataflow = defineRule({
     const findings = [];
     const analyzed = new Map();
     const constrainedInputs = constrainedWorkflowInputs(model, ctx.path, ctx.file);
+    const isCleanFor = (otherModel, otherPath) => {
+      const otherFile = otherPath === ctx.path ? ctx.file : ctx.files?.find((file) => file.path === otherPath);
+      const constrained = constrainedWorkflowInputs(otherModel, otherPath, otherFile);
+      return (value, scope) => isConstrained(value, constrained, scope);
+    };
     const { scopes: outputScopes } = followOutputs(model, {
       file: ctx.path,
-      isClean: (value, scope) => isConstrained(value, constrainedInputs, scope),
+      isClean: isCleanFor(model, ctx.path),
+      isCleanFor,
+      files: ctx.files,
       shellOf,
       report: (code, message) => ctx.diagnostic?.(code, message),
     });

@@ -4,6 +4,10 @@ All notable changes to sentinel-lint are documented in this file. The format is 
 
 ## [Unreleased]
 
+### Added
+
+- `actions/expression-dataflow` follows `on: workflow_call` outputs of reusable workflows in the same repository into `needs.JOB.outputs.NAME`, up to ten levels of calls. A circle of calls or a deeper chain stops the follow and is reported in a diagnostic. Contributed by [@Valoux-sec](https://github.com/Valoux-sec) in [#306](https://github.com/draarivpatel-ui/sentinel-lint/pull/306).
+
 ## [0.22.1] - 2027-01-01
 
 ### Fixed

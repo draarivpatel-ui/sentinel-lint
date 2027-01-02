@@ -458,7 +458,23 @@ judged like any other. The message names the first value and the line that wrote
 The rule reads what `echo`, `printf`, `cat`, `tee`, here-documents, filters such as
 `sed` and functions of the script write there, also through a block, a pipe, a descriptor, a
 file or a variable. Text that is not known keeps its place, so a key is found behind
-`echo "$LINE"` and a block ends at `"$DELIMITER"`. As on GitHub:
+`echo "$LINE"` and a block ends at `"$DELIMITER"`.
+
+A job that calls a reusable workflow of the same repository with
+`uses: ./.github/workflows/FILE` hands its outputs to `needs.JOB.outputs.NAME` in
+the calling workflow. The `outputs` under `on: workflow_call` of that file count
+when their `value:` surely holds untrusted text: a field of the event such as
+`github.event.pull_request.title`, or `jobs.JOB.outputs.NAME`, also inside
+`format`, `||` or `toJSON`. The message names the called file and the line of
+that output. An output that only reads `inputs` stays quiet, and so does a called
+workflow that was not read, a call to another repository and a call to a file
+that does not exist. Calls are followed up to ten levels: the calling workflow
+and up to nine called ones. Workflows that call each other in a circle, and
+calls deeper than that, are not followed, and the scan says so in a diagnostic.
+A circle is reported when outputs pass through a circle of calls; a circle whose
+outputs no job needs stays quiet.
+
+As on GitHub:
 
 - Jobs that need each other in a circle do not run, so outputs are not followed there and the
   scan says so.
@@ -482,8 +498,9 @@ has `^` and `$` around all of it and only lets such letters, digits and signs th
 branch leaves with `exit` or, in a function, `return`. `grep -E '^...$'` is no such test, because one
 good line is enough for it.
 
-Not followed for outputs: artifacts and caches, outputs of actions and
-reusable workflows, `core.setOutput`, the old `::set-output`, writes from PowerShell,
+Not followed for outputs: artifacts and caches, outputs of actions, the value of
+a reusable workflow output that reads an `inputs` value, `core.setOutput`, the old
+`::set-output`, writes from PowerShell,
 cmd, Python and other languages and from text run by `eval`, `bash -c` or `trap`, keys that are
 not known, and `BASH_REMATCH`. The
 output of a program that is not known to print its text, such as

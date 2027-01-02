@@ -140,6 +140,8 @@ class EnvScope {
     this.matrix = matrix;
     // Looks up an output of a step or a job, see withOutputs. `origin` is the first one that a value here holds.
     this.outputs = parent?.outputs;
+    // Looks up an output of a job, see withJobOutputs.
+    this.jobsOutputs = parent?.jobsOutputs;
     this.origin = parent?.origin;
     this.values = new Map();
     this.untrusted = parent !== null && parent.untrusted;
@@ -308,6 +310,7 @@ function evaluate(text, scope) {
       const scoped =
         ref.path[0] === 'env' ? envValue(ref.path, ref.json) :
         ref.path[0] === 'matrix' ? matrixValue(ref.path, ref.json) :
+        ref.path[0] === 'jobs' ? scope.jobsOutputs?.(ref.path, ref.json) :
         ref.path[0] === 'steps' || ref.path[0] === 'needs' ? scope.outputs?.(ref.path, ref.json) :
         undefined;
       if (scoped?.untrusted === true) {
@@ -613,6 +616,16 @@ export function withMatrixScope(parent, keys, unknown) {
 export function withOutputs(parent, find) {
   const scope = new EnvScope(parent);
   scope.outputs = find;
+  return scope;
+}
+
+/**
+ * Scope in which `jobs.NAME.outputs.NAME` can hold untrusted text, as in the
+ * outputs of `on: workflow_call`. `find` has the same form as in withOutputs.
+ */
+export function withJobOutputs(parent, find) {
+  const scope = new EnvScope(parent);
+  scope.jobsOutputs = find;
   return scope;
 }
 

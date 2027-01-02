@@ -305,6 +305,29 @@ function readInputDefaults(yaml, parent, take) {
   return defaults;
 }
 
+/** Outputs declared below one workflow_call trigger, each with its value. */
+function readCallOutputs(yaml, triggerNode) {
+  const outputs = [];
+  for (const entry of mapEntries(triggerNode, 'outputs')) {
+    const declared = resolveNode(entry.value);
+    if (declared === null || declared.kind !== 'map') continue;
+    for (const output of declared.entries) {
+      const name = scalarNode(output.key);
+      const value = lastScalar(mapEntries(output.value, 'value'));
+      if (name === null || name.value === '' || value === null) continue;
+      const source = scalarSource(yaml, value);
+      outputs.push({
+        name: name.value,
+        value: value.value,
+        ...yaml.position(output.key.start),
+        expressions: extractExpressions(source),
+        readsMore: readsMore(value.value),
+      });
+    }
+  }
+  return outputs;
+}
+
 /** Trigger names and the input types of the manual and reusable workflow triggers. */
 function readWorkflowControl(node) {
   const control = {
@@ -567,6 +590,7 @@ function buildModel(text, allowance = MAX_REPEATED_CHARACTERS) {
   const flows = [];
   const calls = [];
   const inputDefaults = [];
+  const callOutputs = new Map();
   const names = [];
   const permissions = [];
   const triggers = [];
@@ -618,7 +642,14 @@ function buildModel(text, allowance = MAX_REPEATED_CHARACTERS) {
       seenTriggers.add(value);
       mergeWorkflowControl(control, readWorkflowControl(entry.value));
       for (const trigger of readTriggers(yaml, entry.value)) triggers.push(trigger);
-      for (const call of mapEntries(value, 'workflow_call')) inputDefaults.push(...readInputDefaults(yaml, call.value, takeText));
+      for (const call of mapEntries(value, 'workflow_call')) {
+        inputDefaults.push(...readInputDefaults(yaml, call.value, takeText));
+        chargeNamedValues(call.value, 'outputs');
+        for (const output of readCallOutputs(yaml, call.value)) {
+          const key = output.name.toLowerCase();
+          if (!callOutputs.has(key)) callOutputs.set(key, output);
+        }
+      }
     }
     // A composite action declares its inputs at the top level.
     inputDefaults.push(...readInputDefaults(yaml, root, takeText));
@@ -646,7 +677,7 @@ function buildModel(text, allowance = MAX_REPEATED_CHARACTERS) {
         if (called !== null) {
           const { line, column } = yaml.position(job.key.start);
           const named = (key) => mapEntries(job.value, key).flatMap((entry) => readNamedValues(yaml, entry.value));
-          calls.push({ uses: called.trim(), with: named('with'), secrets: named('secrets'), scope: jobScope, line, column });
+          calls.push({ uses: called.trim(), with: named('with'), secrets: named('secrets'), scope: jobScope, line, column, job: jobName });
         }
         const envScope = nestScope(jobScope, mapEntries(job.value, 'env').flatMap((entry) => readNamedValues(yaml, entry.value)));
         addSteps(mapEntries(job.value, 'steps'), {
@@ -695,7 +726,7 @@ function buildModel(text, allowance = MAX_REPEATED_CHARACTERS) {
   for (const step of steps) {
     if (step.uses !== null) calls.push({ uses: step.uses, with: step.with, secrets: [], scope: step.scope, line: step.usesLine, column: step.usesColumn });
   }
-  return { yaml, steps, jobs, flows, calls, inputDefaults, names, permissions, topLevelPermissions, triggers, control, runs, uses, scope: fileScope, diagnostics, limited, repeated: Math.min(allowance, allowance - repeatBudget) };
+  return { yaml, steps, jobs, flows, calls, inputDefaults, callOutputs, names, permissions, topLevelPermissions, triggers, control, runs, uses, scope: fileScope, diagnostics, limited, repeated: Math.min(allowance, allowance - repeatBudget) };
 }
 
 const models = new Map();
