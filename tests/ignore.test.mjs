@@ -180,6 +180,7 @@ const jsxTextMarkerCases = [
   ['measurement quotes in JSX text', 'return <p>6" pipe {/* sentinel-ignore-line repo/dangerous-eval */} 8" pipe</p>\n', 1, 'repo/dangerous-eval'],
   ['measurement quotes after a fraction in JSX text', 'return <td>\u00bd" {/* sentinel-ignore-line repo/dangerous-eval */} \u00be"</td>\n', 1, 'repo/dangerous-eval'],
   ['apostrophes after accented letters in JSX text', "return <p>caf\u00e9's {/* sentinel-ignore-line repo/dangerous-eval */} no\u00e9's</p>\n", 1, 'repo/dangerous-eval'],
+  ['a quote after a Hindi vowel sign in JSX text', 'return <p>\u0915\u0940" {/* sentinel-ignore-line repo/dangerous-eval */} \u0915\u0940"</p>\n', 1, 'repo/dangerous-eval'],
   ['quotes between Japanese letters in JSX text', 'return <p>\u8a9e"\u5b57 {/* sentinel-ignore-line repo/dangerous-eval */} \u8a9e"\u5b57</p>\n', 1, 'repo/dangerous-eval'],
   ['a quote in an element before a marker', "<a>x</a> <b>'</b> // sentinel-ignore-line repo/dangerous-eval -- it's text\n", 1, 'repo/dangerous-eval'],
   ['a quote in a regular expression before a marker', "if (a) /'/.test(s); // sentinel-ignore-line repo/dangerous-eval -- it's text\n", 1, 'repo/dangerous-eval'],

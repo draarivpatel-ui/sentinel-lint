@@ -18,7 +18,7 @@ All notable changes to sentinel-lint are documented in this file. The format is 
 
 ### Fixed
 
-- A `SECURITY.md` that exists is no longer reported as missing when it is excluded, not included, or a link to a file inside the repository, or when you scan the `.github` folder.
+- A `SECURITY.md` that exists is no longer reported as missing when it is excluded, not included, or a link to a file inside the scanned folder, or when you scan the `.github` folder.
 - A reader work limit that several rules report for the same file is listed once, without a rule id. Shell reader limits from `actions/expression-dataflow` name their workflow file.
 - Past 100 incomplete reasons, reports now count the rest. JSON, including `pin --format json`, and SARIF carry `incompleteTruncated`.
 - Closing the output pipe early, as `| head` can, no longer prints an internal stack, and the command keeps its own exit code.

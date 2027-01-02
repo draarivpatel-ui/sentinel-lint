@@ -32,9 +32,9 @@ function sourceKind(options) {
   return kinds.has('python') ? 'python' : null;
 }
 
-/** A letter or digit of any script, an underscore or a dollar sign. An empty text is none. */
+/** A letter, a mark on one or a digit of any script, an underscore or a dollar sign. An empty text is none. */
 function isJsWordCharacter(character) {
-  return /[\p{L}\p{N}_$]/u.test(character);
+  return /[\p{L}\p{M}\p{N}_$]/u.test(character);
 }
 
 function ordinaryStringRanges(text, options) {
