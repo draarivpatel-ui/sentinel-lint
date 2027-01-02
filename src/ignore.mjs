@@ -32,8 +32,9 @@ function sourceKind(options) {
   return kinds.has('python') ? 'python' : null;
 }
 
-function isJsWordCharacter(code) {
-  return (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95 || code === 36;
+/** A letter or digit of any script, an underscore or a dollar sign. An empty text is none. */
+function isJsWordCharacter(character) {
+  return /[\p{L}\p{N}_$]/u.test(character);
 }
 
 function ordinaryStringRanges(text, options) {
@@ -44,7 +45,7 @@ function ordinaryStringRanges(text, options) {
     return ranges.filter(([start, end]) => {
       // The range leaves out both quotes. A quote beside a JavaScript word is more
       // likely to be an apostrophe or a measurement in text than the end of a string.
-      return !isJsWordCharacter(text.charCodeAt(start - 2)) && !isJsWordCharacter(text.charCodeAt(end + 1));
+      return !isJsWordCharacter(text.charAt(start - 2)) && !isJsWordCharacter(text.charAt(end + 1));
     });
   }
   if (kind === 'python') maskPythonSource(text, { stringRanges: ranges });

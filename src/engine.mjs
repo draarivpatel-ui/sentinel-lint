@@ -239,7 +239,7 @@ export async function scan(options = {}) {
       if (ignoreMap.stringLines.length > 0) {
         pushDiagnostic({
           code: 'ignore-in-string',
-          message: `${filePath}:${ignoreMap.stringLines[0]}: this ignore comment stands in a string, so it suppresses nothing. Put it in a comment to use it.`,
+          message: `${filePath}:${ignoreMap.stringLines[0]}: this ignore comment stands in a string, so it suppresses nothing. Put it in a comment on its own line.`,
         });
       }
     }
