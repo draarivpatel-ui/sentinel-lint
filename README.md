@@ -32,7 +32,7 @@ also finds committed credentials, such as cloud keys and database passwords,
 and credentials stored in the local `.git/config` of a scanned checkout. It
 tells you what is wrong, where it is and how to fix it.
 
-It ships **106 security rules**, has no runtime dependencies, and its built-in scan rules run offline.
+It ships **107 security rules**, has no runtime dependencies, and its built-in scan rules run offline.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/draarivpatel-ui/sentinel-lint/main/.github/assets/demo.png" width="820" alt="sentinel-lint scanning the bundled vulnerable example and reporting one critical, two error and one warning finding">
@@ -103,11 +103,11 @@ or drive the read only MCP server in a repository you do not trust; see
 | MCP manifests | 8 | Plaintext credentials, unpinned packages, whole-disk file access |
 | Source hygiene | 20 | Committed tokens and `.env` files, `eval`, unsafe HTML, shell injection, disabled TLS or JWT verification, Python `shell=True` |
 | Supply chain | 7 | Risky install lifecycle scripts, git/HTTP/`file:`/shorthand dependencies in `package.json`, npm without TLS verification, pip `extra-index-url`, `trusted-host`, a plain `http://` index or a package from a plain `http://` address |
-| Terraform | 21 | S3 buckets with a public ACL, with a public access block setting turned off or with versioning turned off, DynamoDB tables with point-in-time recovery turned off, EBS volumes, RDS databases, DocumentDB, Neptune and Redshift clusters with encryption turned off, ElastiCache replication groups with at-rest encryption turned off, MemoryDB clusters with TLS turned off, load balancer listeners on plain HTTP, public RDS databases, Redshift clusters and DMS replication instances, security groups that open SSH, RDP or all ports to the internet, KMS keys with rotation turned off |
+| Terraform | 22 | S3 buckets with a public ACL, with a public access block setting turned off or with versioning turned off, DynamoDB tables with point-in-time recovery or deletion protection turned off, EBS volumes, RDS databases, DocumentDB, Neptune and Redshift clusters with encryption turned off, ElastiCache replication groups with at-rest encryption turned off, MemoryDB clusters with TLS turned off, load balancer listeners on plain HTTP, public RDS databases, Redshift clusters and DMS replication instances, security groups that open SSH, RDP or all ports to the internet, KMS keys with rotation turned off |
 | Attack chains | 1 | Weak CI combined with risky agent or MCP settings in one repository |
 
 <details>
-<summary><b>See all 106 rules</b></summary>
+<summary><b>See all 107 rules</b></summary>
 
 | Rule | Severity | Catches |
 | ---- | -------- | ------- |
@@ -211,6 +211,7 @@ or drive the read only MCP server in a repository you do not trust; see
 | [`terraform/cloudtrail-log-validation-disabled`](docs/rules.md#terraformcloudtrail-log-validation-disabled) | warning | CloudTrail explicitly disables log file validation |
 | [`terraform/guardduty-detector-disabled`](docs/rules.md#terraformguardduty-detector-disabled) | warning | GuardDuty detector explicitly disabled |
 | [`terraform/open-security-group-ingress`](docs/rules.md#terraformopen-security-group-ingress) | critical | Security group ingress opens SSH, RDP or all ports to the internet |
+| [`terraform/dynamodb-deletion-protection-disabled`](docs/rules.md#terraformdynamodb-deletion-protection-disabled) | warning | DynamoDB table explicitly disables deletion protection |
 | [`terraform/dynamodb-pitr-disabled`](docs/rules.md#terraformdynamodb-pitr-disabled) | warning | DynamoDB table explicitly disables point-in-time recovery |
 | [`terraform/s3-bucket-versioning-disabled`](docs/rules.md#terraforms3-bucket-versioning-disabled) | warning | S3 bucket versioning is explicitly disabled |
 | [`terraform/imds-v1-allowed`](docs/rules.md#terraformimds-v1-allowed) | error | EC2 instance, launch template, launch configuration or spot request allows IMDSv1 |

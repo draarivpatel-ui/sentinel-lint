@@ -15,6 +15,7 @@ const S3_PUBLIC_ACCESS_BLOCK_NAMES = new Set([
 const EBS_NAMES = new Set(['encrypted']);
 const S3_VERSIONING_NAMES = new Set(['enabled', 'status']);
 const DYNAMODB_PITR_NAMES = new Set(['enabled']);
+const DYNAMODB_DELETION_PROTECTION_NAMES = new Set(['deletion_protection_enabled']);
 const GUARDDUTY_ENABLE_NAMES = new Set(['enable']);
 const CLOUDTRAIL_VALIDATION_NAMES = new Set(['enable_log_file_validation']);
 const RDS_ENCRYPTION_NAMES = new Set(['storage_encrypted']);
@@ -48,6 +49,7 @@ const SETTING_NAMES = new Set([
   ...EBS_NAMES,
   ...S3_VERSIONING_NAMES,
   ...DYNAMODB_PITR_NAMES,
+  ...DYNAMODB_DELETION_PROTECTION_NAMES,
   ...CLOUDTRAIL_VALIDATION_NAMES,
   ...GUARDDUTY_ENABLE_NAMES,
   ...RDS_ENCRYPTION_NAMES,
@@ -1077,6 +1079,36 @@ const s3BucketVersioningDisabled = defineRule({
   },
 });
 
+const dynamodbDeletionProtectionDisabled = defineRule({
+  id: 'terraform/dynamodb-deletion-protection-disabled',
+  title: 'DynamoDB table has deletion protection disabled',
+  category: 'terraform',
+  severity: 'warning',
+  cwe: 'CWE-732',
+  docsUrl: DOCS + 'terraformdynamodb-deletion-protection-disabled',
+  rationale:
+    'Without deletion protection, an accidental terraform destroy or console action can delete the table and its data.',
+  fix: 'Set deletion_protection_enabled = true on the aws_dynamodb_table resource.',
+  appliesTo: ['**/*.tf'],
+  check(ctx) {
+    const findings = [];
+    for (const { text, word, block, offset } of settingsOf(ctx, DYNAMODB_DELETION_PROTECTION_NAMES)) {
+      if (terraformBoolean(word, text) !== false || block?.type !== 'resource' || block.labels[0] !== 'aws_dynamodb_table') {
+        continue;
+      }
+      if (findings.length === MAX_FINDINGS_PER_FILE) {
+        reportFindingLimit(ctx, MAX_FINDINGS_PER_FILE);
+        break;
+      }
+      findings.push({
+        ...positionAt(ctx.text, offset),
+        message: 'DynamoDB table sets deletion_protection_enabled = false. Set it to true to prevent accidental deletion.',
+      });
+    }
+    return findings;
+  },
+});
+
 const dynamodbPitrDisabled = defineRule({
   id: 'terraform/dynamodb-pitr-disabled',
   title: 'DynamoDB point-in-time recovery is explicitly disabled',
@@ -1350,6 +1382,7 @@ export const terraformRules = Object.freeze([
   unencryptedRdsGlobalCluster,
   dmsPubliclyAccessible,
   s3BucketVersioningDisabled,
+  dynamodbDeletionProtectionDisabled,
   dynamodbPitrDisabled,
   imdsV1Allowed,
   elasticacheAtRestEncryptionDisabled,
