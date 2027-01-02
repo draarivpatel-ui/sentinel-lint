@@ -11,6 +11,7 @@
 import { withCopies } from '../baseline.mjs';
 import { meetsThreshold, severityRank } from '../rule-api.mjs';
 import { plural, singleLine } from '../text.mjs';
+import { sizeLimitNotice } from './size-limit.mjs';
 import { VERSION } from '../version.mjs';
 
 const MAX_GROUPS = 50;
@@ -167,13 +168,15 @@ export function formatAgent(result, options = {}) {
   const baselineNote = result.baseline === undefined ? '' : `, ${result.baseline.known} baseline known`;
   out.push(`sentinel-lint ${inline(version, 40)}, threshold "${inline(threshold, 20)}"${baselineNote}.`);
 
-  if (incomplete.length > 0) {
+  const incompleteTotal = incomplete.length + (result.incompleteTruncated ?? 0);
+  if (incompleteTotal > 0) {
     out.push('');
-    out.push(`INCOMPLETE is not a pass: ${incomplete.length} ${plural(incomplete.length, 'part')} of the repository could not be checked.`);
-    for (const reason of incomplete.slice(0, 10)) {
+    out.push(`INCOMPLETE is not a pass: ${incompleteTotal} ${plural(incompleteTotal, 'part')} of the repository could not be checked.`);
+    const shown = Math.min(incomplete.length, 10);
+    for (const reason of incomplete.slice(0, shown)) {
       out.push(`- ${inline(reason.code, 80)}: \`${inlineOrNone(reason.message, MAX_MESSAGE)}\``);
     }
-    if (incomplete.length > 10) out.push(`- ... ${incomplete.length - 10} more`);
+    if (incompleteTotal > shown) out.push(`- ... ${incompleteTotal - shown} more`);
   }
 
   if (result.summary.omittedUnchanged !== undefined) {
@@ -184,10 +187,10 @@ export function formatAgent(result, options = {}) {
     out.push(`${omittedCount} ${plural(omittedCount, 'finding')}${scope} ${omittedCount === 1 ? 'is' : 'are'} not shown because --changed is active${omittedCount === 0 ? '' : '; they still exist'}.${wide === 0 ? '' : ` ${wide} of them ${wide === 1 ? 'is' : 'are'} about the whole repository, not about one file.`}`);
   }
 
-  const large = result.stats?.tooLargeSkipped ?? 0;
-  if (large > 0) {
+  const large = sizeLimitNotice(result);
+  if (large !== null) {
     out.push('');
-    out.push(`${large} ${plural(large, 'file')} over the size limit (maxFileSize) not read.`);
+    out.push(large.message);
   }
 
   if (result.summary.suppressed > 0) {

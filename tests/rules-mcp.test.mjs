@@ -354,6 +354,52 @@ test('mcp/broad-filesystem-root allows a project subdirectory', async (t) => {
   assert.equal(byRule(result, 'mcp/broad-filesystem-root').length, 0);
 });
 
+test('mcp/broad-filesystem-root flags a whole UNC share in real JSON', async (t) => {
+  const roots = [
+    '\\\\server\\share',
+    '\\\\server\\share\\',
+    '\\\\?\\UNC\\server\\share',
+    '\\\\wsl$\\Ubuntu',
+    '\\\\wsl.localhost\\Ubuntu',
+    '\\\\?\\C:\\',
+    '--root=\\\\server\\share',
+  ];
+  for (const root of roots) {
+    const server = `      "command": "npx",
+      "args": ["-y", "server-filesystem@1.0.0", ${JSON.stringify(root)}]`;
+    const result = await scanTree(t, manifest(server));
+    assert.equal(byRule(result, 'mcp/broad-filesystem-root').length, 1, root);
+  }
+});
+
+test('mcp/broad-filesystem-root allows folders inside a share and non-path arguments', async (t) => {
+  const roots = [
+    '\\\\server\\share\\project',
+    '--root=\\\\server\\share\\project',
+    'https://host/x',
+    '// comment',
+    '//server/share',
+    '//server/share/project',
+    '//tmp/project',
+    '//home/alice',
+    '--registry=//npm.example/x',
+    '\\\\.\\pipe',
+    '\\\\?\\pipe',
+    '\\\\\\server\\share',
+    '\\\\server name\\x',
+    `\\\\server${String.fromCharCode(1)}\\x`,
+    '\\\\server\\share\nproject',
+    `\\\\server\\share${String.fromCharCode(0x2028)}project`,
+    `\\\\server\\share${String.fromCharCode(1)}x`,
+  ];
+  for (const root of roots) {
+    const server = `      "command": "npx",
+      "args": ["-y", "server-filesystem@1.0.0", ${JSON.stringify(root)}]`;
+    const result = await scanTree(t, manifest(server));
+    assert.equal(byRule(result, 'mcp/broad-filesystem-root').length, 0, root);
+  }
+});
+
 test('mcp/insecure-remote-url flags a plaintext endpoint', async (t) => {
   const result = await scanTree(t, manifest('      "url": "http://mcp.example.com/sse"'));
   const findings = byRule(result, 'mcp/insecure-remote-url');
@@ -439,7 +485,15 @@ test('mcp/insecure-remote-url allows a TLS endpoint in arguments', async (t) => 
 });
 
 test('mcp/shell-command-wrapper flags shell launchers', async (t) => {
-  for (const command of ['sh', 'bash', 'zsh', 'cmd', 'cmd.exe', 'powershell', 'powershell.exe', 'pwsh', '/bin/bash', 'C:\\\\Windows\\\\System32\\\\cmd.exe']) {
+  const shells = ['sh', 'bash', 'zsh', 'cmd', 'powershell', 'pwsh'];
+  const commands = [
+    ...shells,
+    ...shells.flatMap((shell) => [`${shell}.exe`, `${shell}.cmd`]),
+    '/bin/bash',
+    'C:\\\\Windows\\\\System32\\\\cmd.exe',
+    'C:\\\\Program Files\\\\Git\\\\bin\\\\bash.exe',
+  ];
+  for (const command of commands) {
     const result = await scanTree(
       t,
       manifest(`      "command": "${command}",
@@ -451,6 +505,15 @@ test('mcp/shell-command-wrapper flags shell launchers', async (t) => {
     assert.equal(findings[0].severity, 'error', command);
     assert.match(findings[0].message, /launches shell/);
   }
+});
+
+test('mcp/shell-command-wrapper does not treat a double suffix as one shell name', async (t) => {
+  const result = await scanTree(
+    t,
+    manifest(`      "command": "bash.exe.cmd",
+      "args": ["-c", "node server.js"]`),
+  );
+  assert.equal(byRule(result, 'mcp/shell-command-wrapper').length, 0);
 });
 
 test('mcp/shell-command-wrapper allows direct interpreters and binaries', async (t) => {

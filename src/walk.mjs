@@ -55,6 +55,7 @@ export const DEFAULT_SKIP_DIRS = Object.freeze([
 ]);
 
 const SKIP_FILES = new Set(['.DS_Store', 'Thumbs.db']);
+const DANGLING_LINK_CODES = new Set(['ENOENT', 'ELOOP', 'ENOTDIR', 'ENAMETOOLONG']);
 
 // Names such as build or dist are ordinary folders below .github/actions.
 // A workflow, or a folder with all of them.
@@ -68,6 +69,7 @@ const GITHUB_SKIP_DIRS = new Set(['.git', 'node_modules']);
 const DOCKERFILE_ONLY_DIR = 'build';
 // Read early as well, or a file limit would report a policy that exists as missing.
 const POLICY_FILE = /^(?:\.github\/|docs\/)?security\.md$/i;
+const POLICY_CANDIDATES = Object.freeze(['security.md', '.github/security.md', 'docs/security.md']);
 const MAX_ENTRIES = 1_000_000;
 // The texts of all files stay in memory, so they have a limit too: 1 GB, and more
 // only when maxFiles is raised above its default. Trees, findings and the report
@@ -319,7 +321,7 @@ export async function walkRepository(root, options = {}) {
       if (size > maxFileSize) {
         stats.tooLargeSkipped += 1;
         if (surface !== null) {
-          notRead('security-file-too-large', `${relative} was not read: ${size} bytes is more than maxFileSize (${maxFileSize})`);
+          notRead('security-file-too-large', `${relative} was not read: ${size} bytes is more than maxFileSize (${maxFileSize}); use exclude or raise maxFileSize`);
         }
         return false;
       }
@@ -368,7 +370,7 @@ export async function walkRepository(root, options = {}) {
     if (isIncluded(relative)) await load(relative, location, resolvedTarget, {}, mappedTypes);
     else stats.ignoredSkipped = 1;
     stats.filesScanned = files.length;
-    return { root: resolvedRoot, rootType: 'file', files, diagnostics, stats, workflowsRead: false, unscanned: [] };
+    return { root: resolvedRoot, rootType: 'file', files, diagnostics, stats, workflowsRead: false, unscanned: [], policyFiles: [] };
   }
 
   const resolvedRoot = await reportRoot(resolvedTarget, true);
@@ -563,9 +565,25 @@ export async function walkRepository(root, options = {}) {
       let target;
       try {
         target = await fs.realpath(absolute);
-      } catch {
-        // No program can read a dangling link, so nothing is missing.
-        diagnostics.push({ code: 'dangling-link', message: `${relative} is a symbolic link to a missing file` });
+      } catch (error) {
+        // A name that is not valid UTF-8 comes back with U+FFFD and cannot be opened again.
+        let unreadable = relative.includes('\ufffd') || !DANGLING_LINK_CODES.has(error?.code);
+        if (!unreadable && error?.code === 'ENAMETOOLONG') {
+          try {
+            // On some systems realpath has a shorter limit than stat, so the file can still exist.
+            await fs.stat(absolute);
+            unreadable = true;
+          } catch (statError) {
+            unreadable = !DANGLING_LINK_CODES.has(statError?.code);
+          }
+        }
+        if (unreadable) {
+          stats.unreadableSkipped += 1;
+          notRead('unreadable-file', `could not read ${relative}: ${error?.code ?? error?.message ?? 'unknown error'}`);
+          continue;
+        }
+        // No program can read a link whose target is missing or impossible, so nothing is missing.
+        diagnostics.push({ code: 'dangling-link', message: `${relative} is a symbolic link that leads to no file` });
         continue;
       }
       const file = read.get(target);
@@ -584,9 +602,30 @@ export async function walkRepository(root, options = {}) {
     }
   }
 
+  async function policyExists(relative) {
+    const upper = `${relative.slice(0, -'security.md'.length)}SECURITY.md`;
+    for (const probe of new Set([relative, upper])) {
+      const absolute = path.join(resolvedRoot, ...probe.split('/'));
+      try {
+        const real = await fs.realpath(absolute);
+        if (inside(resolvedRoot, real) && (await fs.stat(real)).isFile()) return true;
+      } catch {
+        // Try the other spelling.
+      }
+    }
+    return false;
+  }
+
+  const policyFiles = new Set();
+  for (const file of files) if (POLICY_FILE.test(file.path)) policyFiles.add(file.path.toLowerCase());
+  for (const entry of unscanned) if (!entry.isDirectory && POLICY_FILE.test(entry.relative)) policyFiles.add(entry.relative.toLowerCase());
+  for (const candidate of POLICY_CANDIDATES) {
+    if (!policyFiles.has(candidate) && await policyExists(candidate)) policyFiles.add(candidate);
+  }
+
   files.sort((left, right) => compareStrings(left.path, right.path));
   stats.filesScanned = files.length;
   reportUnusedFileTypePatterns();
 
-  return { root: resolvedRoot, rootType: 'directory', files, diagnostics, stats, workflowsRead, unscanned };
+  return { root: resolvedRoot, rootType: 'directory', files, diagnostics, stats, workflowsRead, unscanned, policyFiles: [...policyFiles].sort() };
 }

@@ -10,6 +10,7 @@ import { plural, singleLine } from '../text.mjs';
 import { VERSION } from '../version.mjs';
 import { foldFile, groupedLines } from './groups.mjs';
 import { isUrgent, nextStep, openFindings, overviewLines } from './overview.mjs';
+import { sizeLimitNotice } from './size-limit.mjs';
 
 const ANSI = Object.freeze({
   reset: '\u001b[0m',
@@ -129,6 +130,7 @@ export function formatOmissions({ omittedUnchanged, omittedRepository = 0 }) {
 export function supportsColor(stream = process.stdout, env = process.env) {
   if (env.NO_COLOR !== undefined && env.NO_COLOR !== '') return false;
   if (env.FORCE_COLOR === '1') return true;
+  if (env.FORCE_COLOR === '0' || env.TERM === 'dumb') return false;
   return Boolean(stream && stream.isTTY);
 }
 
@@ -269,13 +271,18 @@ export function formatTerminal(result, options = {}) {
   }
   out.push(summaryParts.join(', '));
 
+  const large = sizeLimitNotice(result);
+  if (!quiet && large !== null) out.push(`${large.message}`);
+
   const incomplete = result.incomplete ?? [];
-  if (incomplete.length > 0) {
-    out.push(paint(color, ANSI.red, `INCOMPLETE SCAN: ${incomplete.length} ${plural(incomplete.length, 'part')} of this repository could not be checked`));
-    for (const reason of incomplete.slice(0, quiet ? 3 : 10)) {
+  const incompleteTotal = incomplete.length + (result.incompleteTruncated ?? 0);
+  if (incompleteTotal > 0) {
+    out.push(paint(color, ANSI.red, `INCOMPLETE SCAN: ${incompleteTotal} ${plural(incompleteTotal, 'part')} of this repository could not be checked`));
+    const shown = Math.min(incomplete.length, quiet ? 3 : 10);
+    for (const reason of incomplete.slice(0, shown)) {
       out.push(`  ${clean(reason.code)}: ${clean(reason.message)}`);
     }
-    if (incomplete.length > (quiet ? 3 : 10)) out.push(`  ... ${incomplete.length - (quiet ? 3 : 10)} more`);
+    if (incompleteTotal > shown) out.push(`  ... ${incompleteTotal - shown} more`);
   }
 
   const listed = new Set(incomplete.map((reason) => `${reason.code}|${reason.message}`));

@@ -28,9 +28,11 @@ export function isDockerfile(file) {
 /**
  * @param {string} filePath Repository relative path with forward slashes.
  * @param {string[]} [mappedTypes] Configured file types for the same path.
- * @returns {'actions' | 'agent' | 'container' | 'compose' | 'mcp' | 'package' | 'kubernetes' | 'circleci' | 'terraform' | 'python' | 'shell' | null}
+ * @returns {'actions' | 'agent' | 'container' | 'compose' | 'mcp' | 'package' | 'kubernetes' | 'circleci' | 'gitlab' | 'terraform' | 'python' | 'shell' | null}
  */
 export function securitySurface(filePath, mappedTypes = []) {
+  const originalPath = String(filePath);
+  const originalName = originalPath.split('/').pop();
   const normalized = String(filePath).toLowerCase();
   const name = normalized.slice(normalized.lastIndexOf('/') + 1);
   const yaml = name.endsWith('.yml') || name.endsWith('.yaml');
@@ -42,6 +44,8 @@ export function securitySurface(filePath, mappedTypes = []) {
   if (name === 'package.json' || name === '.npmrc') return 'package';
   if (yaml && /(?:^|\/)(?:k8s|manifests|deploy|charts)\//.test(normalized)) return 'kubernetes';
   if (/(?:^|\/)\.circleci\/config\.ya?ml$/.test(normalized)) return 'circleci';
+  if (originalName === '.gitlab-ci.yml' || /(?:^|\/)\.gitlab\/ci\/[^/]*\.yml$/.test(originalPath)) return 'gitlab';
+  if (originalName.endsWith('.tf')) return 'terraform';
 
   const mapped = new Set(mappedTypes);
   if (mapped.has('workflow')) return 'actions';

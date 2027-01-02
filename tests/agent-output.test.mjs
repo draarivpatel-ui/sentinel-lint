@@ -131,6 +131,11 @@ test('FAIL verdict when a finding meets the threshold', () => {
   assert.match(report, /^# sentinel-lint FAIL: 1 finding/);
 });
 
+test('a file over the size limit names the way to leave it out', () => {
+  const report = formatAgent(makeResult({ stats: { tooLargeSkipped: 2 } }));
+  assert.match(report, /2 files over the size limit \(maxFileSize\) not read\. Use exclude to skip them, or raise maxFileSize\./);
+});
+
 test('INCOMPLETE takes precedence over both PASS and FAIL', () => {
   const cleanIncomplete = { ...makeResult({ findings: [] }), incomplete: [{ code: 'file-vanished', message: 'x vanished' }] };
   assert.match(formatAgent(cleanIncomplete), /^# sentinel-lint INCOMPLETE/);

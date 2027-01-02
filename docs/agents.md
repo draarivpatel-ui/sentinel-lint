@@ -17,7 +17,7 @@ The loop is:
 
 1. Scan with `--changed`.
 2. When the report has a part `fix with a command`, run those commands and read
-   the diff. `sentinel-lint pin` is the only one that uses the network. See
+   the diff. Only the built-in `sentinel-lint pin` command uses the network. See
    [pinning actions](configuration.md#pinning-actions).
 3. Fix the other findings by hand. Run `explain` for a rule that is unclear.
 4. Run the exact command printed at the end of the report until the verdict is
@@ -57,12 +57,15 @@ the Model Context Protocol with hard rules instead:
 The server speaks newline separated JSON-RPC 2.0 over stdio. It supports the
 legacy handshake versions 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05
 and the modern stateless version 2026-07-28, selected per request through
-`params._meta`. See the specification at
-<https://modelcontextprotocol.io/specification/2026-07-28/basic/lifecycle> and
+`params._meta`. See version negotiation at
+<https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning> and the
+legacy lifecycle at
 <https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle>.
 
 The tools are `scan` (path, changedOnly, since, severity), `explain_rule`,
-`list_rules` and `preview_fix` (path, changedOnly, since). All are marked read only in their annotations.
+`list_rules` and `preview_fix` (path, changedOnly, since). For `scan`, `severity`
+is one of `info`, `warning`, `error` or `critical`; `off` and `none` are not
+accepted. All are marked read only in their annotations.
 With `changedOnly` the answer names the commit it compared with. An agent that
 commits before it scans again passes that id as `since`, so that findings it
 has just committed are still reported.

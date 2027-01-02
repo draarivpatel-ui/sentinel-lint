@@ -35,6 +35,10 @@ commas are accepted.
 }
 ```
 
+`failOn: "warning"`, an empty `include`, the booleans as shown and the two numeric
+limits are the defaults. The entries in `exclude`, `fileTypes`, `rules`,
+`plugins` and the trusted lists are examples, not defaults.
+
 Rule values are `info`, `warning`, `error`, `critical` or `off`. Unknown rule
 ids and unknown top level keys produce diagnostics instead of being ignored
 silently. Both `scan` and `rules` print configuration warnings to standard
@@ -87,6 +91,19 @@ real workflow is also mapped to `kubernetes`, the workflow rules and the
 Kubernetes rules both read it. A mapping cannot rename a file away from its
 natural kind, turn a rule off, loosen an exclusion or load code. `exclude` is
 still read first and always wins.
+
+`fileTypes` is matched only when the walk reaches the file. It cannot reopen a
+directory the walker never enters outside `.github`, such as `node_modules`, `dist`, `out`,
+`target`, `vendor`, `.terraform` or the VCS and cache folders, and it cannot
+make a file pass `include`, `exclude`, `maxFiles`, `maxFileSize` or a symbolic
+link rule. Inside a `build` directory the walk still reads Dockerfiles and
+files named by a mapping, so a generated container file there can be mapped.
+
+GitHub's names are case sensitive. A natural `workflow` file is a `.yml` or
+`.yaml` file directly under lowercase `.github/workflows`; `.GITHUB/workflows/ci.yml`
+and `.github/workflows/CI.YML` are not workflows to GitHub. Map such a file to
+`workflow` only when it is the source for a real workflow, never because the
+different spelling makes GitHub read it.
 
 The mapping is additive, so it does not give an untrusted repository a way to
 hide content from the scanner. At most it makes more files security relevant
@@ -187,8 +204,8 @@ that has a finding with the higher severity also knows it with the lower one.
 
 By default the threshold is `warning`. `--fail-on critical` makes the command
 advisory for errors but blocking for critical findings, and with
-`--fail-on off` neither findings nor an incomplete scan fail the command. Usage
-and internal errors still do.
+`--fail-on off` or `none` neither findings nor an incomplete scan fail the
+command. Usage and internal errors still do.
 
 ## Incomplete scans
 
@@ -198,17 +215,27 @@ A scan is incomplete when a finding could be missing:
   folders in total, or folders deeper than 32 levels
 - more text or more findings than fit into the memory, see below
 - a file or folder that cannot be read
-- a workflow, action, Dockerfile, Compose file, Kubernetes manifest, CircleCI config, agent
-  instruction file, MCP manifest, `package.json` or `.npmrc` that is larger than `maxFileSize`
+- a file directly in `.github/workflows`, `.github/dependabot.yml` or
+  `.github/dependabot.yaml`, or an `action.yml` or `action.yaml`
+  at the root of the scan or below `.github`, in which the reader finds a YAML
+  syntax error. An action file in another folder only gets a diagnostic
+- a file larger than `maxFileSize` when it is a workflow, Dependabot config, action, Dockerfile, Compose file,
+  Kubernetes manifest, CircleCI or GitLab CI config, Terraform file, agent instruction file,
+  MCP manifest, `package.json` or `.npmrc`, or any file given a kind through `fileTypes`
 - one of those names as a symbolic link to a file that the scan did not read
 - a rule or plugin that failed, or a file that is too large or too deeply nested for a rule
 - a file with more findings of one rule than the rule lists. That is 50 for tokens and hidden characters and 100 for some other rules
 - a workflow script with text from outside in which a quote or a command substitution never closes, or with a here-document ending that shells read in different ways
 - a file that goes over a work limit, for example one that repeats a large block through YAML aliases or holds many quotes or lists that never close. For workflows there is also a limit on what all files of a scan together repeat through aliases. The container secret rule has its own limit for long paths, copies between stages and more than 1000 writes of secret data or file removals in one `RUN`
+- a workflow or action file in which the scripts that write step outputs or env values, with text from outside in reach, are over 50,000 characters together. No setting raises this limit. Move lines that write no output or env value into other steps, or split the workflow
 
-The reports name every reason, `summary.complete` is `false` in JSON and
-`executionSuccessful` is `false` in SARIF. To get a complete scan, raise the
-limit or put paths that you do not want to check into `exclude`. Files that
+The result retains up to 100 incomplete reasons. The CLI notice, terminal
+report, agent report and Action summary show the first 10 (3 with `--quiet`) and count the rest.
+JSON carries the number of unlisted reasons in `summary.incompleteTruncated`,
+and SARIF carries it in the invocation property `incompleteTruncated`.
+`summary.complete` is `false` in JSON and `executionSuccessful` is `false` in
+SARIF. To get a complete scan, follow the advice of the reason, raise the limit
+when one is named, or put paths that you do not want to check into `exclude`. Files that
 are excluded, binary files and other large files do not make a scan incomplete.
 
 Security relevant files are read before all others, so `maxFiles` never hides
@@ -395,7 +422,7 @@ Plugins are never loaded.
 
 ### What is sent
 
-`pin` is the only command that uses the network. For each action it sends the
+`pin` is the only built-in command that uses the network. For each action it sends the
 owner, the repository and the ref to `https://api.github.com`, once per repository
 and ref. A branch takes a second request. So does an annotated tag, which is asked for
 by the id that the first answer gave. Nothing else from your files is sent, but names of
@@ -448,12 +475,12 @@ At the rate limit `pin` stops asking, keeps what it has found, says when to run 
 exits with 4. After `--write` the next run only asks for the rest. One request without an answer,
 or an answer over 20 MB, only leaves its own action. A second request without an answer in
 a row stops the run. To check pins in CI,
-`sentinel-lint scan` does it without the network.
+`sentinel-lint scan` does it without the network when no plugins are loaded.
 
 `--format json` lists `pinned` with `file`, `line`, `column`, `uses`, `kind`, `commit` and
 `version`, and `left` with a `code` and a `reason`. The codes are `branch`, `not-found`,
 `no-ref`, `not-literal`, `needs-tag`, `not-editable`, `not-written`, `lookup-failed` and
-`not-looked-up`.
+`not-looked-up`. `summary.incompleteTruncated`, present only when not zero, counts the incomplete reasons past the first 100.
 
 ## Baseline
 
@@ -465,10 +492,10 @@ sentinel-lint scan . --write-baseline sentinel-baseline.json
 sentinel-lint scan . --baseline sentinel-baseline.json
 ```
 
-`--write-baseline` records every current finding, whatever its severity, and
-exits 0. After an [incomplete scan](#incomplete-scans) it says that findings can be
-missing from the file and exits 4, unless `--fail-on` is `off`. It cannot be
-combined with `--baseline`. To clean up or extend a
+`--write-baseline` records every current finding, whatever its severity. After a
+complete scan it exits 0. After an [incomplete scan](#incomplete-scans) it says
+that findings can be missing from the file and exits 4, unless `--fail-on` is
+`off` or `none`. It cannot be combined with `--baseline`. To clean up or extend a
 baseline, write it again. Use the same scan path to write and to read it,
 because file paths in the baseline are relative to the scan root.
 
@@ -487,8 +514,9 @@ as known, up to the recorded number. When `--max-findings` caps the terminal
 report, new findings take the places first. A baseline file that is missing,
 invalid or larger than 50 MB stops the scan with exit code 2.
 
-A baseline never makes an incomplete scan pass. When every finding is known but
-a file could not be checked, the exit code is 4. Entries that were not found in
+A baseline never hides an incomplete scan. A finding at the threshold exits 1.
+Otherwise, when every finding is known but a file could not be checked, the exit
+code is 4 unless `--fail-on` is `off` or `none`. Entries that were not found in
 such a scan can belong to the part that was not checked, so do not remove them.
 
 `--write-baseline` and `--output` refuse a path inside the scanned folder that is
@@ -596,6 +624,12 @@ baseline knows are not counted in this part. The lists are shorter on a small te
 one screen. `--quiet` prints only the counts. The other formats do not group findings like
 this, so read them with a program.
 
+When files were not read because they are over `maxFileSize`, the [JSON
+summary](../schemas/report-summary.schema.json) contains `tooLargeSkipped` and
+`sizeLimitMessage`. SARIF uses the same names under
+`runs[0].invocations[0].properties`. Both fields are present only when such a
+file was skipped.
+
 An action counts as one of the owner when it has the same owner as the git
 remote `origin` on github.com. For that, `.git/config` in the scanned
 folder is read as text, and git is not started. The finding stays: somebody who
@@ -696,3 +730,8 @@ A marker with nothing behind it suppresses every rule for its target. Text after
 cannot accidentally widen a suppression. If the text in front of `--` holds no
 rule id, for example because it is mistyped, the marker suppresses nothing and
 the scan says where it is.
+
+In JavaScript, TypeScript and Python files, a marker inside an ordinary
+one-line quoted string does not count, and the scan says the line where that
+happened; a marker inside a template string or a triple-quoted string still
+counts.

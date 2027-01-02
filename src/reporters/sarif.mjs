@@ -13,6 +13,7 @@
 import { createHash } from 'node:crypto';
 import { escapeJsonLog, singleLine } from '../text.mjs';
 import { VERSION } from '../version.mjs';
+import { sizeLimitNotice } from './size-limit.mjs';
 
 export const SARIF_SCHEMA = 'https://json.schemastore.org/sarif-2.1.0.json';
 export const SARIF_VERSION = '2.1.0';
@@ -182,6 +183,7 @@ function sarifResult(finding, ruleIndex) {
  * @returns {object}
  */
 export function toSarif(result, options = {}) {
+  const large = sizeLimitNotice(result);
   const rules = [...result.rules].sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
   const indexById = new Map(rules.map((rule, index) => [rule.id, index]));
 
@@ -220,7 +222,9 @@ export function toSarif(result, options = {}) {
             properties: {
               filesScanned: result.summary.filesScanned,
               complete: incomplete.length === 0,
+              ...((result.incompleteTruncated ?? 0) === 0 ? {} : { incompleteTruncated: result.incompleteTruncated }),
               suppressed: result.summary.suppressed,
+              ...(large === null ? {} : { tooLargeSkipped: large.count, sizeLimitMessage: large.message }),
             },
           },
         ],

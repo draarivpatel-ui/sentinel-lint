@@ -587,8 +587,8 @@ maintainer account takeover followed by a retag.
 ```
 
 `sentinel-lint pin` looks up the commits and shows the change as a diff, and
-`sentinel-lint pin --write` makes it. It asks `api.github.com`, while a scan never uses
-the network. See [pinning actions](configuration.md#pinning-actions).
+`sentinel-lint pin --write` makes it. It asks `api.github.com`, while a scan without plugins
+never uses the network. See [pinning actions](configuration.md#pinning-actions).
 
 First-party `actions/*` and `github/*` references, workspace-local `./path`
 actions, self-repository `$/path` actions and `docker://` references are exempt.
@@ -863,6 +863,52 @@ not reported twice.
 An expression that can only be fixed text, true or false, such as
 `${{ inputs.beta && 'beta' || 'latest' }}`, is not reported. A matrix key can
 carry untrusted text from an axis or an `include` entry in the same job.
+
+## actions/dependabot-external-code
+
+- Severity: warning
+- CWE: CWE-829
+- Files: `.github/dependabot.yml`, `.github/dependabot.yaml`
+
+Reports `insecure-external-code-execution: allow` when the same Dependabot
+update names at least one registry or sets `registries: "*"`. GitHub supports
+this setting for Bundler, Mix, and pip. Code from an
+updated dependency can access those registries. Remove the setting or use
+`deny` to keep external code execution disabled for that update.
+
+File `.github/dependabot.yml` with a finding:
+
+```yaml
+version: 2
+registries:
+  private-gems:
+    type: rubygems-server
+    url: https://gems.example.com
+updates:
+  - package-ecosystem: bundler
+    directory: "/"
+    registries: [private-gems]
+    insecure-external-code-execution: allow
+    schedule:
+      interval: weekly
+```
+
+File `.github/dependabot.yml` with the safer setting:
+
+```yaml
+version: 2
+registries:
+  private-gems:
+    type: rubygems-server
+    url: https://gems.example.com
+updates:
+  - package-ecosystem: bundler
+    directory: "/"
+    registries: [private-gems]
+    insecure-external-code-execution: deny
+    schedule:
+      interval: weekly
+```
 
 ## actions/self-hosted-runner-on-pr
 
@@ -2069,7 +2115,7 @@ spec:
 
 - Severity: warning
 - CWE: CWE-1357
-- Files: `.circleci/config.yml`, `.circleci/config.yaml`
+- Files: `**/.circleci/config.yml`, `**/.circleci/config.yaml`
 
 Reports an entry in the top-level `orbs:` mapping that is `volatile`, pins only a
 major version such as `@1`, or has no version. A new orb release can then change
@@ -2094,7 +2140,7 @@ be written in any YAML form, also through an alias or a `<<` merge key.
 
 - Severity: warning
 - CWE: CWE-1357
-- Files: `.gitlab-ci.yml`, `.gitlab/ci/*.yml`
+- Files: `.gitlab-ci.yml`, `**/.gitlab-ci.yml`, `**/.gitlab/ci/*.yml`
 
 Reports an `image:` entry in a GitLab CI configuration whose reference has no
 tag or uses the `latest` tag. A new image build can then change what the
@@ -2298,8 +2344,8 @@ File `.mcp.json`, safe:
 - Files: MCP manifests
 
 Flags a filesystem server argument that resolves to `/`, `~`, a drive root or a
-UNC share, in both positional and `--root=/` form. A server rooted at `/` can
-read SSH keys, browser profiles and every other repository on the machine.
+UNC share in the two-backslash spelling, in both positional and `--root=/` form.
+A server rooted at `/` can read SSH keys, browser profiles and every other repository on the machine.
 
 File `.mcp.json`, finding:
 
@@ -2660,6 +2706,8 @@ reported. That is also true for a `const` that holds a regular expression, when
 no parameter, import or other variable of the file has the same name.
 
 ```js
+import { exec, execFile } from 'node:child_process';
+
 // finding
 exec(`convert ${userPath} out.png`);
 
@@ -2828,6 +2876,8 @@ Loading untrusted YAML with an unsafe loader can construct arbitrary Python
 objects, potentially resulting in code execution.
 
 ```python
+import yaml
+
 # finding
 yaml.load(content)
 yaml.load(content, Loader=yaml.Loader)
@@ -3405,6 +3455,57 @@ take the same ones. Values that come from a variable or an expression are not
 resolved. Comments and heredoc text are skipped. Findings are capped at 100 per
 file.
 
+## terraform/s3-public-access-block-incomplete
+
+Severity: `warning` | CWE: CWE-732 | Applies to: `**/*.tf`
+
+Flags an `aws_s3_bucket_public_access_block` resource that explicitly sets
+`block_public_policy`, `ignore_public_acls` or `restrict_public_buckets` to
+`false`. With `block_public_policy` off, S3 accepts a new public bucket policy.
+With `ignore_public_acls` off, public ACLs take effect. With
+`restrict_public_buckets` off, a public bucket policy grants access to everyone
+it names. Terraform reads the strings `"false"`, `"0"` and `"${false}"` as false
+for these settings.
+
+Another setting or an account level block can still cover the gap. The rule does
+not read `aws_s3_account_public_access_block`, so a bucket protected there is
+still reported. The `public_access_block_configuration` of an
+`aws_s3_access_point` is not checked.
+
+A setting that is left out is not reported. The AWS provider treats a missing
+setting as `false`, so leaving one out also turns that protection off, but this
+rule only reads values written in the file. It does not resolve provider
+defaults or variables.
+
+The `block_public_acls` setting stays with `terraform/public-bucket-acl`, so
+one written setting gives one finding.
+
+```hcl
+# finding: public policy and public bucket restrictions disabled
+resource "aws_s3_bucket_public_access_block" "example" {
+  bucket                  = "example"
+  block_public_acls       = true
+  block_public_policy     = false
+  ignore_public_acls      = true
+  restrict_public_buckets = false
+}
+
+# safe: every written public access block setting is true
+resource "aws_s3_bucket_public_access_block" "safe" {
+  bucket                  = "example"
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+```
+
+Set all three settings to `true`. Comments, strings and heredoc bodies are
+skipped. Only direct attributes of the resource are checked, so other resource
+types, data blocks and modules do not match. Values that come from a variable
+or an expression are not resolved, unless a plain value settles the expression,
+as in `false && var.on`. Findings are capped at 100 per file.
+
 ## terraform/unencrypted-ebs-volume
 
 Severity: `warning` | CWE: CWE-311 | Applies to: `**/*.tf`
@@ -3691,6 +3792,32 @@ reported. Keys that cannot rotate are skipped: asymmetric keys
 non-`ENCRYPT_DECRYPT` `key_usage`, keys with `custom_key_store_id` set, or keys
 where these attributes are configured by a variable or non-literal value.
 
+## terraform/guardduty-detector-disabled
+
+Severity: `warning` | CWE: CWE-778 | Applies to: `**/*.tf`
+
+A disabled GuardDuty detector stops analyzing account activity and generating
+threat findings. Set `enable = true` on the detector to keep monitoring active.
+The rule reports explicit `false`, `"false"`, `"0"` and `"${false}"` values.
+Only the direct `enable` attribute of the resource is read, not an `enable`
+inside a nested block.
+
+File `main.tf` with a finding:
+
+```hcl
+resource "aws_guardduty_detector" "main" {
+  enable = false
+}
+```
+
+File `main.tf` with monitoring enabled:
+
+```hcl
+resource "aws_guardduty_detector" "main" {
+  enable = true
+}
+```
+
 ## terraform/cloudtrail-log-validation-disabled
 
 Severity: `warning` | CWE: CWE-778 | Applies to: `**/*.tf`
@@ -3794,6 +3921,31 @@ or resources that use the same names, such as `ttl { enabled = false }` or
 `status = "Suspended"`. A left out `versioning` block, variables, `dynamic` blocks
 and expressions are not resolved, unless a plain value settles the expression, as in
 `false && var.on`. Findings are capped at 100 per file.
+
+## terraform/dynamodb-deletion-protection-disabled
+
+Severity: `warning` | CWE: CWE-732 | Applies to: `**/*.tf`
+
+Flags `deletion_protection_enabled = false` on an `aws_dynamodb_table` resource.
+Without deletion protection, an accidental `terraform destroy` or a click in
+the AWS console can delete the table and its data.
+
+```hcl
+# finding
+resource "aws_dynamodb_table" "sessions" {
+  deletion_protection_enabled = false
+}
+
+# clean
+resource "aws_dynamodb_table" "safe" {
+  deletion_protection_enabled = true
+}
+```
+
+Set `deletion_protection_enabled = true` to protect the table. The rule also
+flags the strings `"false"`, `"0"` and `"${false}"`, and skips missing settings
+and variables. It checks only the table itself, not its `replica` blocks.
+Point-in-time recovery has a separate rule.
 
 ## terraform/dynamodb-pitr-disabled
 

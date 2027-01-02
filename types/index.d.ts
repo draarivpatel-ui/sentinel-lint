@@ -1,5 +1,5 @@
 /**
- * Type definitions for sentinel-lint 0.22.1.
+ * Type definitions for sentinel-lint 0.24.0.
  *
  * The package ships no JavaScript build step, so these declarations are the
  * contract for editor and TypeScript consumers. They are hand maintained and
@@ -271,6 +271,8 @@ export interface ScanResult {
   complete: boolean;
   /** The first 100 reasons why the scan is incomplete. */
   incomplete: Diagnostic[];
+  /** How many further incomplete reasons were not listed. */
+  incompleteTruncated: number;
   stats: ScanStats;
   summary: ScanSummary;
   rules: Rule[];
@@ -342,6 +344,8 @@ export interface IgnoreMap {
   lineMap: Map<number, IgnoreStore>;
   /** Lines with a marker whose text names no rule id. It suppresses nothing. */
   unreadLines: number[];
+  /** Lines with a marker inside an ordinary one-line string. It suppresses nothing. */
+  stringLines: number[];
   isFileIgnored(ruleId?: string): boolean;
   isSuppressed(line: number, ruleId: string): boolean;
 }
@@ -451,7 +455,10 @@ export declare function loadBuiltinRules(): readonly Rule[];
 export declare const BUILTIN_RULES: readonly Rule[];
 export declare function loadPluginRules(pluginPaths: string[], configDir: string): Promise<Rule[]>;
 
-export declare function buildIgnoreMap(text: string): IgnoreMap;
+export declare function buildIgnoreMap(
+  text: string,
+  options?: { path?: string; fileTypes?: readonly FileTypeKind[]; mappedFileTypes?: readonly FileTypeKind[] },
+): IgnoreMap;
 export declare function hasIgnoreMarkers(text: string): boolean;
 
 export declare function globToRegExp(pattern: string): RegExp;

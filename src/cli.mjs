@@ -23,7 +23,7 @@ import { resolveRules, scan } from './engine.mjs';
 import { assertValidGlob } from './globs.mjs';
 import { formatReport, REPORTER_NAMES } from './reporters/index.mjs';
 import { BASELINE_NAME, firstFindings, nextStep } from './reporters/overview.mjs';
-import { formatOmissions, needsOverview } from './reporters/terminal.mjs';
+import { formatOmissions, needsOverview, supportsColor } from './reporters/terminal.mjs';
 import { readRepositoryName } from './repository-name.mjs';
 import { applyFixes, byPosition, FIXABLE_RULES, formatFixDiff, formatFixSummary, planFixes } from './fix.mjs';
 import { ApiSettingsError, createLookup, readApiSettings } from './github-refs.mjs';
@@ -45,8 +45,8 @@ Usage: sentinel-lint <command> [path] [options]
 
 Commands:
   scan [path]      Scan a repository or file (default command)
-  pin [path]       Show how to pin third-party actions to commits. The only command
-                   that uses the network: it asks api.github.com for the commits
+  pin [path]       Show how to pin third-party actions to commits.
+                   The only built-in command that uses the network. It asks api.github.com for the commits
   rules            List the security rules that are active
   explain <id>     Explain one rule as plain text, with its ignore comment
   mcp [path]       Serve read only scan tools over stdio (Model Context Protocol)
@@ -58,9 +58,10 @@ Scan options:
   --format <name>        terminal, json, sarif or agent (default: terminal)
   --json                 Shorthand for --format json
   --sarif                Shorthand for --format sarif
+  --terminal             Shorthand for --format terminal
   -o, --output <file>    Write the report to a file, "-" means stdout
   -c, --config <file>    Use an explicit configuration file
-  --fail-on <severity>   info, warning, error, critical, off (default: warning)
+  --fail-on <severity>   info, warning, error, critical, off or none (default: warning)
   --include <glob>       Only scan paths matching this glob, repeatable
   --exclude <glob>       Skip paths matching this glob, repeatable
   --plugin <file>        Load an extra rule module, repeatable
@@ -72,7 +73,8 @@ Scan options:
                          against ref (default HEAD), plus staged and untracked
                          files. Use the = form when a path follows the flag
   --write-baseline <file>
-                         Record the current findings as a baseline and exit 0
+                         Record current findings as a baseline; exits 0 after a complete
+                         scan, otherwise 4 unless --fail-on is off or none
   --fix                  Move untrusted expressions in run: scripts into env:, then
                          report what is left; unclear cases are skipped and listed
   --fix-dry-run          Print the changes --fix would make and write nothing
@@ -94,7 +96,7 @@ General:
 
 Exit codes: 0 clean, 1 findings at or above the threshold, 2 usage, config or baseline error, 3 internal error,
 4 scan incomplete: a file or rule could not be checked, so the result is not a pass.
---fail-on off always exits 0 after a scan.
+--fail-on off or none exits 0 whatever a scan finds or misses; usage and internal errors still fail.
 pin: 0 nothing left to pin, 1 references that are not pinned, 4 some could not be looked up.
 `;
 
@@ -249,9 +251,12 @@ export function parseArgv(argv) {
     let value = inlineValue;
     if (value === null) {
       value = argv[index];
+      if (value === undefined || (value !== '-' && value.startsWith('-'))) {
+        const hint = value === undefined ? '' : `; write --${name}=${value} if that is the value`;
+        throw new UsageError(`option "--${name}" needs a value${hint}`);
+      }
       index += 1;
     }
-    if (value === undefined) throw new UsageError(`option "--${name}" needs a value`);
 
     if (name === 'format') {
       if (!REPORTER_NAMES.includes(value)) {
@@ -404,11 +409,13 @@ export function exitCodeFor(result, threshold) {
 
 /** Text for stderr that names what a scan could not check. */
 export function incompleteNotice(result, limit = 10) {
-  const lines = [`sentinel-lint: scan incomplete, ${result.incomplete.length} ${result.incomplete.length === 1 ? 'part' : 'parts'} could not be checked:`];
-  for (const reason of result.incomplete.slice(0, limit)) {
+  const total = result.incomplete.length + (result.incompleteTruncated ?? 0);
+  const lines = [`sentinel-lint: scan incomplete, ${total} ${total === 1 ? 'part' : 'parts'} could not be checked:`];
+  const shown = Math.min(result.incomplete.length, limit);
+  for (const reason of result.incomplete.slice(0, shown)) {
     lines.push(`sentinel-lint:   ${singleLine(reason.code)}: ${singleLine(reason.message)}`);
   }
-  if (result.incomplete.length > limit) lines.push(`sentinel-lint:   ... ${result.incomplete.length - limit} more`);
+  if (total > shown) lines.push(`sentinel-lint:   ... ${total - shown} more`);
   return `${lines.join('\n')}\n`;
 }
 
@@ -599,7 +606,7 @@ async function commandScan(options, io) {
     fixable,
     version: VERSION,
     quiet: options.quiet,
-    color: options.color ?? undefined,
+    color: options.color ?? ((options.output === null || options.output === '-') ? supportsColor(io.stdout, io.env) : false),
     failOn: threshold,
     recheck: {
       ...scanOptions(options, io),
@@ -893,11 +900,24 @@ export async function run(argv, io = {}) {
   }
 }
 
+const CLOSED_PIPE_CODES = new Set(['EPIPE', 'ENOTCONN', 'ERR_STREAM_DESTROYED', 'ERR_STREAM_WRITE_AFTER_END']);
+const closedPipeStreams = new WeakSet();
+
+function ignoreClosedPipe(stream) {
+  if (closedPipeStreams.has(stream)) return;
+  closedPipeStreams.add(stream);
+  stream.on('error', (error) => {
+    if (!CLOSED_PIPE_CODES.has(error?.code)) throw error;
+  });
+}
+
 /**
  * Entry point used by bin/sentinel-lint.mjs.
  * @returns {Promise<void>}
  */
 export async function main() {
+  ignoreClosedPipe(process.stdout);
+  ignoreClosedPipe(process.stderr);
   const code = await run(process.argv.slice(2));
   process.exitCode = code;
 }

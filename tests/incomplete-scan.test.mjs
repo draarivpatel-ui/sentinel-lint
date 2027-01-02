@@ -11,9 +11,9 @@ import { chmod, link as hardLink, mkdir, readFile, symlink, writeFile } from 'no
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildStepSummary, runGitHubAction } from '../bin/github-action.mjs';
-import { EXIT_CODES, run } from '../src/cli.mjs';
+import { EXIT_CODES, incompleteNotice, run } from '../src/cli.mjs';
 import { scan } from '../src/engine.mjs';
-import { formatJson, formatSarif, formatTerminal } from '../src/reporters/index.mjs';
+import { formatAgent, formatJson, formatSarif, formatTerminal } from '../src/reporters/index.mjs';
 import { defineRule } from '../src/rule-api.mjs';
 import { loadBuiltinRules } from '../src/rules/index.mjs';
 import { walkRepository } from '../src/walk.mjs';
@@ -157,6 +157,33 @@ test('a CircleCI config is read first and has to be read', async (t) => {
   assert.ok(result.incomplete.some((entry) => entry.code === 'security-file-too-large'));
 });
 
+test('natural GitLab CI and Terraform files are read before ordinary files', async (t) => {
+  const gitlab = 'test:\n  image: node:latest\n  script: echo hi\n';
+  const terraform = 'resource "aws_security_group" "ssh" {\n  ingress {\n    from_port   = 22\n    to_port     = 22\n    protocol    = "tcp"\n    cidr_blocks = ["0.0.0.0/0"]\n  }\n}\n';
+  const result = await scanTree(
+    t,
+    { 'a.txt': 'a\n', 'b.txt': 'b\n', 'z/.gitlab-ci.yml': gitlab, 'z/main.tf': terraform },
+    { config: { maxFiles: 2 } },
+  );
+  assert.deepEqual(result.files.map((file) => file.path), ['z/.gitlab-ci.yml', 'z/main.tf']);
+  assert.ok(result.findings.some((finding) => finding.ruleId === 'gitlab/mutable-image-tag'));
+  assert.ok(result.findings.some((finding) => finding.ruleId === 'terraform/open-security-group-ingress'));
+  assert.equal(result.complete, false);
+});
+
+test('a natural GitLab CI or Terraform file over the size limit is incomplete', async (t) => {
+  const big = '#'.repeat(3000);
+  for (const file of ['.gitlab-ci.yml', 'sub/.gitlab-ci.yml', 'sub/.gitlab/ci/pipeline.yml', 'main.tf', 'sub/main.tf']) {
+    const result = await scanTree(t, { [file]: big }, { config: { maxFileSize: 2000 } });
+    assert.equal(result.incomplete[0]?.code, 'security-file-too-large', file);
+    assert.match(result.incomplete[0]?.message, /use exclude or raise maxFileSize/, file);
+  }
+  for (const file of ['sub/.gitlab/ci/pipeline.yaml', 'sub/.gitlab/ci/nested/pipeline.yml', '.GITLAB-CI.YML', 'main.TF', 'main.tf.json']) {
+    const result = await scanTree(t, { [file]: big }, { config: { maxFileSize: 2000 } });
+    assert.equal(result.complete, true, file);
+  }
+});
+
 test('an unreadable file or directory is incomplete', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async (t) => {
   const root = await makeTree(t, { 'Dockerfile': 'FROM a\n', 'sub/a.txt': 'a\n' });
   await chmod(path.join(root, 'Dockerfile'), 0o000);
@@ -251,6 +278,30 @@ test('a link out of the scan root is never read and leaves the scan incomplete',
   assert.deepEqual(result.files.map((file) => file.path), ['a.txt']);
   assert.deepEqual(result.incomplete.map((entry) => entry.code), ['security-file-link']);
   assert.ok(result.diagnostics.some((entry) => entry.code === 'dangling-link'));
+});
+
+test('a Terraform file or link whose name is not UTF-8 is not a clean pass', { skip: process.platform !== 'linux' }, async (t) => {
+  const terraform = 'resource "aws_ebs_volume" "bad" { encrypted = false }\n';
+  const root = await makeTree(t, {
+    'plain.txt': terraform,
+    'literal\ufffd.tf': terraform,
+  });
+  const raw = (bytes) => Buffer.concat([Buffer.from(`${root}/`), Buffer.from(bytes)]);
+  try {
+    await writeFile(raw([0x62, 0x61, 0x64, 0xff, 0x2e, 0x74, 0x66]), terraform);
+    await symlink('plain.txt', raw([0x6c, 0x69, 0x6e, 0x6b, 0xfe, 0x2e, 0x74, 0x66]));
+    await symlink('plain.txt', path.join(root, 'alias\ufffd.tf'));
+  } catch (error) {
+    if (process.platform === 'win32' || process.platform === 'darwin') return;
+    throw error;
+  }
+
+  const result = await scan({ root });
+  assert.equal(result.complete, false);
+  assert.deepEqual(result.incomplete.map((entry) => entry.code), ['unreadable-file', 'unreadable-file']);
+  const terraformFindings = result.findings.filter((finding) => finding.ruleId === 'terraform/unencrypted-ebs-volume');
+  assert.deepEqual(terraformFindings.map((finding) => finding.file).sort(), ['alias\ufffd.tf', 'literal\ufffd.tf']);
+  assert.equal(result.diagnostics.some((entry) => entry.code === 'dangling-link' && entry.message.includes('link\ufffd.tf')), false);
 });
 
 /** Make every stat of a file with this ending fail as if the file were gone. */
@@ -356,12 +407,13 @@ const LIMITED = {
   compose: { 'compose.yml': `x: ${'['.repeat(3000)}${']'.repeat(3000)}\nservices: {a: {privileged: true}}\n` },
   kubernetes: { 'k8s/a.yaml': `x: ${'['.repeat(3000)}${']'.repeat(3000)}\nsecurityContext: {privileged: true}\n` },
   'Helm template': { 'k8s/a.yaml': `{{ if a }}x: ${'['.repeat(3000)}${']'.repeat(3000)}{{ end }}\nsecurityContext: {privileged: true}\n` },
+  dependabot: { '.github/dependabot.yml': `x: ${'['.repeat(3000)}${']'.repeat(3000)}\nupdates: []\n` },
   circleci: { '.circleci/config.yml': `x: ${'['.repeat(3000)}${']'.repeat(3000)}\norbs: {a: b/c@1}\n` },
   mcp: { 'mcp.json': DEEP_JSON },
   npm: { 'package.json': DEEP_JSON },
 };
 const RULE_IDS = loadBuiltinRules().map((rule) => rule.id);
-const WORKFLOW_RULES = /^(?:actions|chain)\//;
+const WORKFLOW_RULES = /^(?:actions|chain)\/(?!dependabot-external-code$)/;
 const COMPOSE_RULES = /^container\/(?:privileged-mode|host-network|docker-socket-mount|compose-cap-add-dangerous|compose-pid-ipc-host)$/;
 const READ_BY = {
   workflow: WORKFLOW_RULES,
@@ -369,6 +421,7 @@ const READ_BY = {
   compose: COMPOSE_RULES,
   kubernetes: /^k8s\//,
   'Helm template': /^k8s\//,
+  dependabot: /^actions\/dependabot-external-code$/,
   circleci: /^circleci\//,
   mcp: /^mcp\//,
   npm: /^supply-chain\/(?:lifecycle-script|git-url-dependency)$/,
@@ -384,6 +437,107 @@ for (const [name, tree] of Object.entries(LIMITED)) {
     }
   });
 }
+
+function occurrences(text, needle) {
+  return text.split(needle).length - 1;
+}
+
+test('a repeated work limit names each file once in every report', async (t) => {
+  const text = LIMITED.compose['compose.yml'];
+  const result = await scanTree(t, { 'a/compose.yml': text, 'b/compose.yml': text });
+  const expected = [
+    'a/compose.yml: YAML reader limit reached; later content was not analyzed',
+    'b/compose.yml: YAML reader limit reached; later content was not analyzed',
+  ];
+  assert.deepEqual(result.incomplete.map((entry) => entry.message).sort(), expected);
+  assert.deepEqual(result.diagnostics.filter((entry) => entry.code === 'yaml-work-limit').map((entry) => entry.message).sort(), expected);
+  assert.ok(result.incomplete.filter((entry) => entry.code === 'yaml-work-limit').every((entry) => entry.ruleId === undefined));
+  assert.ok(result.diagnostics.filter((entry) => entry.code === 'yaml-work-limit').every((entry) => entry.ruleId === undefined));
+  for (const message of expected) assert.equal(occurrences(formatTerminal(result), message), 1, message);
+  const json = JSON.parse(formatJson(result));
+  assert.deepEqual(json.incomplete.map((entry) => entry.message).sort(), expected);
+  assert.deepEqual(json.diagnostics.filter((entry) => entry.code === 'yaml-work-limit').map((entry) => entry.message).sort(), expected);
+  const notifications = JSON.parse(formatSarif(result)).runs[0].invocations[0].toolExecutionNotifications;
+  const sarifMessages = notifications.filter((entry) => entry.descriptor.id === 'yaml-work-limit').map((entry) => entry.message.text).sort();
+  assert.deepEqual(sarifMessages, expected);
+});
+
+test('actions/expression-dataflow shell work limits name their workflow files', async (t) => {
+  const wideRun = `echo start;${'echo ok;'.repeat(8000)} echo $PR_TITLE`;
+  const workflow = [
+    'on: pull_request',
+    'permissions: {}',
+    'jobs:',
+    '  a:',
+    '    runs-on: ubuntu-latest',
+    '    steps:',
+    '      - env:',
+    '          PR_TITLE: ${{ github.event.pull_request.title }}',
+    '        run: |',
+    `          ${wideRun}`,
+    '',
+  ].join('\n');
+  const first = '.github/workflows/first.yml';
+  const second = '.github/workflows/second.yml';
+  const result = await scanTree(t, { [first]: workflow, [second]: workflow });
+  const expected = [
+    `${first}: shell parser work limit reached; later shell text was not analyzed`,
+    `${second}: shell parser work limit reached; later shell text was not analyzed`,
+  ];
+  assert.deepEqual(result.incomplete.filter((entry) => entry.code === 'shell-parser-work-limit').map((entry) => entry.message).sort(), expected);
+  assert.deepEqual(result.diagnostics.filter((entry) => entry.code === 'shell-parser-work-limit').map((entry) => entry.message).sort(), expected);
+});
+
+test('work-limit reasons are unique before report caps and say how many are missing', async (t) => {
+  const text = LIMITED.compose['compose.yml'];
+  const tree = {};
+  for (let index = 0; index < 150; index += 1) tree[`c${String(index).padStart(3, '0')}/compose.yml`] = text;
+  const result = await scanTree(t, tree);
+  const reasons = result.incomplete.filter((entry) => entry.code === 'yaml-work-limit');
+  assert.equal(reasons.length, 100);
+  assert.equal(result.incompleteTruncated, 50);
+  assert.equal(new Set(reasons.map((entry) => entry.message)).size, reasons.length);
+  assert.ok(reasons.every((entry) => /^c\d{3}\/compose\.yml: YAML reader limit reached/.test(entry.message)));
+
+  const terminal = formatTerminal(result);
+  assert.match(terminal, /INCOMPLETE SCAN: 150 parts of this repository could not be checked/);
+  assert.match(terminal, /\.\.\. 140 more/);
+  const json = JSON.parse(formatJson(result));
+  assert.equal(json.incomplete.length, 100);
+  assert.equal(json.summary.incompleteTruncated, 50);
+  const sarif = JSON.parse(formatSarif(result));
+  const [invocation] = sarif.runs[0].invocations;
+  assert.equal(invocation.executionSuccessful, false);
+  assert.equal(invocation.properties.incompleteTruncated, 50);
+  assert.match(incompleteNotice(result), /scan incomplete, 150 parts could not be checked[^]*\.\.\. 140 more/);
+  assert.match(formatAgent(result), /INCOMPLETE is not a pass: 150 parts of the repository could not be checked[^]*\.\.\. 140 more/);
+  const summary = buildStepSummary(result, { failOn: 'high' }, 4);
+  assert.match(summary, /The scan is incomplete\. This is not a pass\./);
+  assert.match(summary, /- 140 more/);
+});
+
+test('a workflow output work limit exits as an incomplete scan', async (t) => {
+  const writes = Array.from({ length: 520 }, (_, index) => `          echo "k${index}=$B" >> "$GITHUB_OUTPUT"`);
+  const workflow = [
+    'on: pull_request',
+    'permissions: {}',
+    'jobs:',
+    '  a:',
+    '    runs-on: ubuntu-latest',
+    '    steps:',
+    '      - id: t',
+    '        env:',
+    '          B: ${{ github.event.pull_request.title }}',
+    '        run: |',
+    ...writes,
+    `          echo ${'ok '.repeat(20_000)}`,
+    '',
+  ].join('\n');
+  const root = await makeTree(t, { ...POLICY, [WORKFLOW]: workflow });
+  const result = await cli(['scan', '.'], root);
+  assert.equal(result.code, EXIT_CODES.incomplete);
+  assert.match(result.stdout, /workflow-output-work-limit/);
+});
 
 test('SARIF retains incomplete reasons when warnings fill the diagnostic limit', async (t) => {
   const rule = defineRule({
@@ -430,4 +584,43 @@ test('the trees of many manifests do not fill the memory', async (t) => {
   const { status, incomplete } = await scanCopies(t, { first: 'k8s/f0.yaml', name: (index) => `k8s/f${index}.yaml`, text, copies: 45, megabytes: 64 });
   assert.deepEqual(incomplete, []);
   assert.equal(status, EXIT_CODES.ok);
+});
+
+
+test('impossible symbolic links are dangling while access errors stay unreadable', async (t) => {
+  const root = await makeTree(t, { 'SECURITY.md': '# Policy\n', 'plain.txt': 'plain\n' });
+  if (!(await link(t, 'plain.txt', path.join(root, 'alias.tf')))) return;
+  const { realpath } = promises;
+  let code = 'ENOENT';
+  t.mock.method(promises, 'realpath', async (file, ...rest) => {
+    if (String(file).endsWith('alias.tf')) throw Object.assign(new Error(code), { code });
+    return realpath(file, ...rest);
+  });
+  for (const dangling of ['ENOENT', 'ELOOP', 'ENOTDIR']) {
+    code = dangling;
+    const result = await scan({ root });
+    assert.equal(result.complete, true, dangling);
+    assert.ok(result.diagnostics.some((entry) => entry.code === 'dangling-link'), dangling);
+  }
+  code = 'EACCES';
+  const unread = await scan({ root });
+  assert.equal(unread.complete, false);
+  assert.deepEqual(unread.incomplete.map((entry) => entry.code), ['unreadable-file']);
+});
+
+
+test('ENAMETOOLONG checks whether a link target exists before calling it dangling', async (t) => {
+  const root = await makeTree(t, { 'SECURITY.md': '# Policy\n', 'plain.txt': 'plain\n' });
+  if (!(await link(t, 'plain.txt', path.join(root, 'alias.tf')))) return;
+  if (!(await link(t, 'missing-target.txt', path.join(root, 'missing.tf')))) return;
+  const { realpath } = promises;
+  t.mock.method(promises, 'realpath', async (file, ...rest) => {
+    if (String(file).endsWith('alias.tf') || String(file).endsWith('missing.tf')) {
+      throw Object.assign(new Error('name too long'), { code: 'ENAMETOOLONG' });
+    }
+    return realpath(file, ...rest);
+  });
+  const result = await scan({ root });
+  assert.deepEqual(result.incomplete.map((entry) => entry.code), ['unreadable-file']);
+  assert.ok(result.diagnostics.some((entry) => entry.code === 'dangling-link' && entry.message === 'missing.tf is a symbolic link that leads to no file'));
 });

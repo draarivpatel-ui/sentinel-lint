@@ -4,8 +4,8 @@ import { readFile } from 'node:fs/promises';
 import { BUILTIN_RULES, RULE_COUNT } from '../src/rules/index.mjs';
 import { scanTree } from './helpers.mjs';
 
-function read(relative) {
-  return readFile(new URL(`../${relative}`, import.meta.url), 'utf8');
+async function read(relative) {
+  return (await readFile(new URL(`../${relative}`, import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
 }
 
 function slugify(heading) {
@@ -38,6 +38,58 @@ test('the README states the current rule count and a test count', async () => {
   const tests = /More than (\d+) tests/.exec(readme);
   assert.ok(tests !== null, 'README.md must state how many tests there are');
   assert.ok(Number(tests[1]) >= 1000);
+});
+
+test('the README area rule counts match the built in rules', async () => {
+  const readme = await read('README.md');
+  const section = /## What it checks\n\n([^]*?)\n\n<details>/.exec(readme)?.[1] ?? '';
+  const actual = new Map([...section.matchAll(/^\| ([^|\n]+) \| (\d+) \|/gm)]
+    .map((match) => [match[1], Number(match[2])]));
+  const labels = new Map(Object.entries({
+    'GitHub Actions': 'actions',
+    'AI agent instructions': 'agent',
+    Containers: 'container',
+    Kubernetes: 'k8s',
+    'CircleCI': 'circleci',
+    'GitLab CI': 'gitlab',
+    'MCP manifests': 'mcp',
+    'Source hygiene': 'repo',
+    'Supply chain': 'supply-chain',
+    Terraform: 'terraform',
+    'Attack chains': 'chain',
+  }));
+  const expected = new Map([...labels].map(([label, category]) => [
+    label,
+    BUILTIN_RULES.filter((rule) => rule.category === category).length,
+  ]));
+  assert.deepEqual(actual, expected);
+  assert.equal([...actual.values()].reduce((sum, count) => sum + count, 0), RULE_COUNT);
+});
+
+test('the fileTypes docs name files that mappings cannot reach', async () => {
+  const docs = await read('docs/configuration.md');
+  assert.match(docs, /never enters outside `\.github`/);
+  assert.match(docs, /a file directly in `\.github\/workflows`/);
+  assert.match(docs, /`\.github\/dependabot\.yml`/);
+  assert.match(docs, /action file in another folder only gets a diagnostic/);
+  assert.match(docs, /tooLargeSkipped/);
+  assert.match(docs, /sizeLimitMessage/);
+  assert.match(docs, /runs\[0\]\.invocations\[0\]\.properties/);
+  const changelog = await read('CHANGELOG.md');
+  assert.match(changelog, /YAML syntax error that the reader finds in a file directly in `\.github\/workflows`/);
+  assert.match(changelog, /in `\.github\/dependabot\.yml` or `\.github\/dependabot\.yaml`/);
+  assert.match(changelog, /unless a finding reaches the threshold or `fail-on` is none/);
+  assert.match(changelog, /action files in other folders it stays a diagnostic/);
+  assert.match(changelog, /link to a security relevant file that cannot be followed/);
+  assert.match(changelog, /Before, it was called a link to a missing file/);
+  assert.match(changelog, /some switched off settings are found for the first time/);
+  assert.match(docs, /case sensitive/);
+  assert.match(docs, /lowercase `\.github\/workflows`/);
+});
+
+test('the GuardDuty rule documents its metadata', async () => {
+  const docs = await read('docs/rules.md');
+  assert.match(docs, /## terraform\/guardduty-detector-disabled\n\nSeverity: `warning` \| CWE: CWE-778 \| Applies to: `\*\*\/\*\.tf`\n/);
 });
 
 test('the community files are present', async () => {
