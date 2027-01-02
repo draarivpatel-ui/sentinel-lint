@@ -915,7 +915,10 @@ function analyzeOutputs(model, { file, isClean, shellOf, report, resolveCalled }
   const hasWantedCalls = resolveCalled !== null
     && (model.flows.some((flow) => flow.needs.some((name) => calls.has(name)))
       || (model.callOutputs.size > 0 && calls.size > 0));
-  if (!hasWantedCalls && !model.steps.some(({ run }) => run !== null && RUNNER_FILE_RE.test(run.text))) {
+  const followsJobOutputs = resolveCalled !== null
+    && model.callOutputs.size > 0
+    && model.flows.some((flow) => flow.outputs.length > 0);
+  if (!hasWantedCalls && !followsJobOutputs && !model.steps.some(({ run }) => run !== null && RUNNER_FILE_RE.test(run.text))) {
     return result(checkCallOutputs(model, new Map()));
   }
   const needed = new Map();

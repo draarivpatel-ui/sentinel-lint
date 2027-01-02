@@ -498,8 +498,8 @@ has `^` and `$` around all of it and only lets such letters, digits and signs th
 branch leaves with `exit` or, in a function, `return`. `grep -E '^...$'` is no such test, because one
 good line is enough for it.
 
-Not followed for outputs: artifacts and caches, outputs of actions, the value of
-a reusable workflow output that reads an `inputs` value, `core.setOutput`, the old
+Not followed for outputs: artifacts and caches, outputs of actions, what a caller
+passes in through `inputs`, `core.setOutput`, the old
 `::set-output`, writes from PowerShell,
 cmd, Python and other languages and from text run by `eval`, `bash -c` or `trap`, keys that are
 not known, and `BASH_REMATCH`. The

@@ -160,6 +160,30 @@ test('actions/expression-dataflow reads the value of a workflow_call output with
   assert.equal(byRule(await scanTree(t, second), RULE).length, 1);
 });
 
+test('actions/expression-dataflow follows a job output that holds event text in a reusable workflow', async (t) => {
+  const callee = [
+    'on:',
+    '  workflow_call:',
+    '    outputs:',
+    '      value:',
+    '        value: ${{ jobs.read.outputs.t }}',
+    'permissions: {}',
+    'jobs:',
+    '  read:',
+    '    runs-on: ubuntu-latest',
+    '    outputs:',
+    '      t: ${{ github.event.pull_request.title }}',
+    '    steps:',
+    '      - run: echo ok',
+    '',
+  ].join('\n');
+  const findings = byRule(await scanTree(t, { [CALLEE]: callee, [CALLER]: callUseFile() }), RULE);
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].file, CALLER);
+  assert.match(findings[0].message, /needs\.info\.outputs\.value/);
+  assert.match(findings[0].message, /github\.event\.pull_request\.title/);
+});
+
 test('actions/expression-dataflow keeps the outputs of two calls and of similar job names apart', async (t) => {
   const callee = [
     'on:',
