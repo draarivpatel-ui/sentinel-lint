@@ -27,7 +27,7 @@ function add(entries, type, className, file, line, column, message, extra = {}) 
  */
 export function collectWorkflowRiskEvidence(file, ctx) {
   const model = readWorkflow(file.text);
-  reportWorkflowDiagnostics({ path: file.path, diagnostic: ctx.diagnostic }, model);
+  reportWorkflowDiagnostics({ path: file.path, file, text: file.text, files: ctx.files, diagnostic: ctx.diagnostic }, model);
   const entries = [];
 
   for (const permission of model.permissions) {

@@ -32,7 +32,7 @@ also finds committed credentials, such as cloud keys and database passwords,
 and credentials stored in the local `.git/config` of a scanned checkout. It
 tells you what is wrong, where it is and how to fix it.
 
-It ships **104 security rules**, scans offline and has no runtime dependencies.
+It ships **107 security rules**, has no runtime dependencies, and its built-in scan rules run offline.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/draarivpatel-ui/sentinel-lint/main/.github/assets/demo.png" width="820" alt="sentinel-lint scanning the bundled vulnerable example and reporting one critical, two error and one warning finding">
@@ -73,7 +73,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - uses: draarivpatel-ui/sentinel-lint@v0.22.1
+      - uses: draarivpatel-ui/sentinel-lint@v0.23.0
         with:
           fail-on: high
 ```
@@ -94,7 +94,7 @@ or drive the read only MCP server in a repository you do not trust; see
 
 | Area | Rules | Examples |
 | ---- | ----- | -------- |
-| GitHub Actions | 12 | Script injection, unpinned actions, `write-all` tokens, fork code in `pull_request_target`, self-hosted runners on PRs |
+| GitHub Actions | 13 | Script injection, unpinned actions, `write-all` tokens, fork code in `pull_request_target`, self-hosted runners on PRs |
 | AI agent instructions | 5 | Hidden Unicode, remote shell installers, instructions that leak keys |
 | Containers | 15 | Root users, privileged mode, host PID/IPC, dangerous `cap_add` capabilities, mounted Docker sockets, secrets in image layers, `curl` piped to a shell |
 | Kubernetes | 14 | Privileged containers, root users, privilege escalation, unmasked `/proc`, dangerous capabilities, seccomp turned off, host namespaces and `hostPath` volumes in manifests and Helm charts |
@@ -103,11 +103,11 @@ or drive the read only MCP server in a repository you do not trust; see
 | MCP manifests | 8 | Plaintext credentials, unpinned packages, whole-disk file access |
 | Source hygiene | 20 | Committed tokens and `.env` files, `eval`, unsafe HTML, shell injection, disabled TLS or JWT verification, Python `shell=True` |
 | Supply chain | 7 | Risky install lifecycle scripts, git/HTTP/`file:`/shorthand dependencies in `package.json`, npm without TLS verification, pip `extra-index-url`, `trusted-host`, a plain `http://` index or a package from a plain `http://` address |
-| Terraform | 19 | S3 buckets with a public ACL, with public ACL blocking turned off or with versioning turned off, DynamoDB tables with point-in-time recovery turned off, EBS volumes, RDS databases, DocumentDB, Neptune and Redshift clusters with encryption turned off, ElastiCache replication groups with at-rest encryption turned off, MemoryDB clusters with TLS turned off, load balancer listeners on plain HTTP, public RDS databases, Redshift clusters and DMS replication instances, security groups that open SSH, RDP or all ports to the internet, KMS keys with rotation turned off |
+| Terraform | 22 | S3 buckets with a public ACL, with a public access block setting turned off or with versioning turned off, DynamoDB tables with point-in-time recovery or deletion protection turned off, EBS volumes, RDS databases, DocumentDB, Neptune and Redshift clusters with encryption turned off, ElastiCache replication groups with at-rest encryption turned off, MemoryDB clusters with TLS turned off, load balancer listeners on plain HTTP, public RDS databases, Redshift clusters and DMS replication instances, security groups that open SSH, RDP or all ports to the internet, KMS keys with rotation turned off |
 | Attack chains | 1 | Weak CI combined with risky agent or MCP settings in one repository |
 
 <details>
-<summary><b>See all 104 rules</b></summary>
+<summary><b>See all 107 rules</b></summary>
 
 | Rule | Severity | Catches |
 | ---- | -------- | ------- |
@@ -122,6 +122,7 @@ or drive the read only MCP server in a repository you do not trust; see
 | [`actions/missing-permissions`](docs/rules.md#actionsmissing-permissions) | warning | Job not covered by explicit token permissions |
 | [`actions/missing-timeout-minutes`](docs/rules.md#actionsmissing-timeout-minutes) | info | Job has no timeout on itself or on every step |
 | [`actions/env-file-injection`](docs/rules.md#actionsenv-file-injection) | critical | Untrusted context written to `GITHUB_ENV` or `GITHUB_PATH` |
+| [`actions/dependabot-external-code`](docs/rules.md#actionsdependabot-external-code) | warning | Dependabot allows dependency code to access configured registries |
 | [`actions/self-hosted-runner-on-pr`](docs/rules.md#actionsself-hosted-runner-on-pr) | warning | `pull_request` or `pull_request_target` job runs on `self-hosted` |
 | [`agent/bidi-unicode-override`](docs/rules.md#agentbidi-unicode-override) | critical | Trojan Source bidirectional Unicode in agent instructions |
 | [`agent/invisible-zero-width-unicode`](docs/rules.md#agentinvisible-zero-width-unicode) | error | Zero width, BOM and tag characters in agent instructions |
@@ -196,6 +197,7 @@ or drive the read only MCP server in a repository you do not trust; see
 | [`supply-chain/pip-http-requirement`](docs/rules.md#supply-chainpip-http-requirement) | warning | pip direct requirement downloads a package over plaintext HTTP |
 | [`supply-chain/pip-trusted-host`](docs/rules.md#supply-chainpip-trusted-host) | error | pip `trusted-host` turns off certificate checks for a package host |
 | [`terraform/public-bucket-acl`](docs/rules.md#terraformpublic-bucket-acl) | critical | S3 bucket ACL grants public access or public ACL blocking is disabled |
+| [`terraform/s3-public-access-block-incomplete`](docs/rules.md#terraforms3-public-access-block-incomplete) | warning | S3 public access block explicitly disables a public access protection |
 | [`terraform/unencrypted-ebs-volume`](docs/rules.md#terraformunencrypted-ebs-volume) | warning | EBS volume explicitly disables encryption at rest |
 | [`terraform/unencrypted-rds-instance`](docs/rules.md#terraformunencrypted-rds-instance) | warning | RDS instance or cluster explicitly disables storage encryption |
 | [`terraform/docdb-unencrypted-cluster`](docs/rules.md#terraformdocdb-unencrypted-cluster) | warning | DocumentDB cluster explicitly disables storage encryption |
@@ -207,6 +209,7 @@ or drive the read only MCP server in a repository you do not trust; see
 | [`terraform/rds-global-cluster-unencrypted`](docs/rules.md#terraformrds-global-cluster-unencrypted) | warning | RDS global cluster explicitly disables storage encryption |
 | [`terraform/kms-key-rotation-disabled`](docs/rules.md#terraformkms-key-rotation-disabled) | warning | KMS key explicitly disables automatic key rotation |
 | [`terraform/cloudtrail-log-validation-disabled`](docs/rules.md#terraformcloudtrail-log-validation-disabled) | warning | CloudTrail explicitly disables log file validation |
+| [`terraform/guardduty-detector-disabled`](docs/rules.md#terraformguardduty-detector-disabled) | warning | GuardDuty detector explicitly disabled |
 | [`terraform/open-security-group-ingress`](docs/rules.md#terraformopen-security-group-ingress) | critical | Security group ingress opens SSH, RDP or all ports to the internet |
 | [`terraform/dynamodb-deletion-protection-disabled`](docs/rules.md#terraformdynamodb-deletion-protection-disabled) | warning | DynamoDB table explicitly disables deletion protection |
 | [`terraform/dynamodb-pitr-disabled`](docs/rules.md#terraformdynamodb-pitr-disabled) | warning | DynamoDB table explicitly disables point-in-time recovery |
@@ -269,7 +272,7 @@ sentinel-lint: would pin 1 place in 1 file, left 0, 1 request to api.github.com.
 ```
 
 Nothing else on the line changes, and Dependabot and Renovate can update this form.
-This is the **only command that uses the network**. It asks `api.github.com` about
+This is the **only built-in command that uses the network**. It asks `api.github.com` about
 the owner, the repository and the ref of each action, and sends nothing else from
 your files. It works without a token, and `GITHUB_TOKEN` or `GH_TOKEN` raises the
 request limit.
@@ -278,18 +281,19 @@ codes and what is left alone.
 
 ## How it works
 
-- **Offline.** A scan and its built-in rules never use the network. Only `sentinel-lint pin`
-  does, when you start it.
+- **Offline.** Without plugins, a scan and its built-in rules never use the network.
+  Only `sentinel-lint pin` does, when you start it.
 - **Predictable.** The same input gives the same findings in the same order.
 - **Contained.** Built-in rules receive text and never open files. One broken
   rule becomes a diagnostic and the scan continues. Plugins are ordinary code
   and are not sandboxed.
 - **Tested.** More than 3000 tests run on Linux and Windows with Node.js 18, 20, 22 and 24.
 
-The rules are high precision heuristics, not proof of safety. One rule links
-evidence from several files, but none follow data across files, resolve
-transitive dependencies or replace review. A clean scan means the enabled rules
-matched nothing in the files that were scanned.
+The rules are high precision heuristics, not proof of safety. Several rules
+correlate evidence across files, and Actions input provenance follows values
+through reusable workflows and local actions. They still do not resolve
+transitive package dependencies or replace review. A clean scan means the
+enabled rules matched nothing in the files that were scanned.
 
 ## Contributing
 

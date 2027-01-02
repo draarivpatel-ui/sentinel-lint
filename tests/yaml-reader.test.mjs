@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readWorkflow } from '../src/rules/workflow-steps.mjs';
+import { defineRule } from '../src/rule-api.mjs';
+import { parseActionsLock } from '../src/rules/actions.mjs';
+import { readWorkflow, reportWorkflowDiagnostics } from '../src/rules/workflow-steps.mjs';
+import { readYamlFile } from '../src/rules/yaml-file.mjs';
 import { planFixes } from '../src/fix.mjs';
 import { readYaml, scalarOffset } from '../src/rules/yaml-reader.mjs';
 import { byRule, scanTree } from './helpers.mjs';
@@ -61,12 +64,119 @@ test('a fix cannot reuse a final block value that includes a newline', async (t)
   assert.deepEqual(planFixes(result).fixed.map((fix) => fix.name), ['PR_TITLE']);
 });
 
+test('a broken workflow file is named as not read even with template markup', async (t) => {
+  const result = await scanTree(t, {
+    [WORKFLOW]: 'on: push\nbroken: {{ item\n',
+  });
+  assert.deepEqual(result.incomplete.map((entry) => entry.code), ['security-file-unread']);
+  assert.match(result.incomplete[0].message, /could not be read in full: not valid YAML/);
+});
+
+test('a mapped workflow template message does not hide a YAML syntax error', async (t) => {
+  const text = [
+    'name: template',
+    'on: push',
+    'permissions:',
+    '  contents: read',
+    'jobs:',
+    '  test:',
+    '    runs-on: ubuntu-latest',
+    '    timeout-minutes: 5',
+    '    steps:',
+    "      - run: docker inspect --format '{{.State}}' example-image",
+    'broken: [x',
+    '',
+  ].join('\n');
+  const result = await scanTree(t, {
+    'SECURITY.md': '# Policy\n',
+    [WORKFLOW]: text,
+  }, { config: { fileTypes: { '*.yml': 'workflow' } } });
+  assert.deepEqual(result.incomplete.map((entry) => entry.code), ['security-file-unread']);
+  assert.ok(result.diagnostics.some((entry) => entry.code === 'yaml-syntax' && entry.message.includes('unrendered template markup')));
+  assert.ok(result.incomplete[0].message.includes('could not be read in full: not valid YAML'));
+});
+
+test('a GitHub YAML file that template markup breaks is named as not read', async (t) => {
+  const yamlRule = defineRule({
+    id: 'demo/read-yaml',
+    title: 'Read YAML',
+    severity: 'info',
+    appliesTo: ['.github/workflows/*.yml', 'k8s/*.yaml'],
+    check(ctx) {
+      readYamlFile(ctx);
+      return [];
+    },
+  });
+  const result = await scanTree(t, {
+    '.github/workflows/bad.yml': 'on: push\nbroken: {{ item\n',
+    'k8s/a.yaml': 'apiVersion: v1\nbroken: {{ item\n',
+  }, { rules: [yamlRule] });
+  assert.deepEqual(result.incomplete.map((entry) => entry.code), ['security-file-unread']);
+  assert.equal(result.diagnostics.some((entry) => entry.code === 'yaml-syntax' && entry.message.startsWith('k8s/')), false);
+});
+
 test('text behind an end marker is reported and still read', async (t) => {
   const step = 'run: echo "${{ github.event.pull_request.title }}"';
   const text = 'on: pull_request\n' + HEAD.slice(9) + '      - ' + step + '\n... {jobs: {b: {steps: [{' + step + '}]}}}\n';
   const result = await scanTree(t, { [WORKFLOW]: text });
   assert.deepEqual(byRule(result, 'actions/script-injection').map((f) => f.line), [6, 7]);
-  assert.ok(result.diagnostics.some((d) => d.code === 'yaml-syntax'));
+  assert.ok(result.diagnostics.some((d) => d.code === 'security-file-unread'));
   const { documents, errors } = readYaml('a: 1\n... # done\n---\nb: 2\n...\n');
   assert.deepEqual([documents.length, errors], [2, []]);
+});
+
+
+test('an escaped single quote is valid in double quoted YAML', async (t) => {
+  const quotedRun = String.raw`      - run: "echo \'hello\'"`;
+  const workflow = [
+    'name: quote',
+    'on: push',
+    'permissions:',
+    '  contents: read',
+    'jobs:',
+    '  test:',
+    '    runs-on: ubuntu-latest',
+    '    timeout-minutes: 5',
+    '    steps:',
+    quotedRun,
+    '',
+  ].join('\n');
+  const model = readWorkflow(workflow);
+  assert.deepEqual(model.yaml.errors, []);
+  assert.equal(model.steps[0].runNodes[0].value, "echo 'hello'");
+  const result = await scanTree(t, { 'SECURITY.md': '# Policy\n', '.github/workflows/quote.yml': workflow });
+  assert.equal(result.complete, true);
+});
+
+test('the actions lock YAML reader accepts an escaped single quote', () => {
+  const key = ".github/workflows/ci'x.yml";
+  const lock = parseActionsLock([
+    'version: v0.0.3',
+    'workflows:',
+    String.raw`  ".github/workflows/ci\'x.yml": [owner/repo@v1]`,
+    'dependencies:',
+    '  owner/repo@v1:',
+    '    ref: v1',
+    '    commit: sha1-0123456789abcdef0123456789abcdef01234567',
+    '    owner_id: 1',
+    '    repo_id: 2',
+    '',
+  ].join('\n'));
+  assert.equal(lock.valid, true);
+  assert.deepEqual([...lock.workflows.keys()], [key]);
+});
+
+test('workflow diagnostics are scan local and are not consumed without a diagnostic function', () => {
+  const model = readWorkflow('name: [broken\n');
+  const silent = { path: '.github/workflows/a.yml', text: 'name: [broken\n' };
+  reportWorkflowDiagnostics(silent, model);
+  const messages = [];
+  const direct = {
+    ...silent,
+    diagnostic(code, message) { messages.push(`${code}|${message}`); },
+  };
+  reportWorkflowDiagnostics(direct, model);
+  reportWorkflowDiagnostics(direct, model);
+  assert.equal(messages.length, 2, 'direct calls outside a scan must not suppress each other');
+  assert.match(messages[0], /^security-file-unread\|\.github\/workflows\/a\.yml could not be read in full: /);
 });

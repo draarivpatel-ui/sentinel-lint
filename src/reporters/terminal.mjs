@@ -10,6 +10,7 @@ import { plural, singleLine } from '../text.mjs';
 import { VERSION } from '../version.mjs';
 import { foldFile, groupedLines } from './groups.mjs';
 import { isUrgent, nextStep, openFindings, overviewLines } from './overview.mjs';
+import { sizeLimitNotice } from './size-limit.mjs';
 
 const ANSI = Object.freeze({
   reset: '\u001b[0m',
@@ -268,6 +269,9 @@ export function formatTerminal(result, options = {}) {
     summaryParts.push(formatOmissions(result.summary));
   }
   out.push(summaryParts.join(', '));
+
+  const large = sizeLimitNotice(result);
+  if (!quiet && large !== null) out.push(`${large.message}`);
 
   const incomplete = result.incomplete ?? [];
   if (incomplete.length > 0) {

@@ -8,6 +8,7 @@
 
 import { escapeJsonLog, singleLine } from '../text.mjs';
 import { VERSION } from '../version.mjs';
+import { sizeLimitNotice } from './size-limit.mjs';
 
 export const JSON_REPORT_VERSION = 1;
 
@@ -19,6 +20,7 @@ export const JSON_REPORT_VERSION = 1;
  * @returns {object}
  */
 export function toJson(result, options = {}) {
+  const large = sizeLimitNotice(result);
   return {
     tool: { name: 'sentinel-lint', version: options.version ?? VERSION },
     reportVersion: JSON_REPORT_VERSION,
@@ -32,6 +34,7 @@ export function toJson(result, options = {}) {
       bySeverity: { ...result.summary.bySeverity },
       ...(result.summary.omittedUnchanged === undefined ? {} : { omittedUnchanged: result.summary.omittedUnchanged }),
       ...(result.summary.omittedRepository === undefined ? {} : { omittedRepository: result.summary.omittedRepository }),
+      ...(large === null ? {} : { tooLargeSkipped: large.count, sizeLimitMessage: large.message }),
     },
     ...(result.baseline === undefined
       ? {}

@@ -45,8 +45,8 @@ Usage: sentinel-lint <command> [path] [options]
 
 Commands:
   scan [path]      Scan a repository or file (default command)
-  pin [path]       Show how to pin third-party actions to commits. The only command
-                   that uses the network: it asks api.github.com for the commits
+  pin [path]       Show how to pin third-party actions to commits.
+                   The only built-in command that uses the network. It asks api.github.com for the commits
   rules            List the security rules that are active
   explain <id>     Explain one rule as plain text, with its ignore comment
   mcp [path]       Serve read only scan tools over stdio (Model Context Protocol)
@@ -58,9 +58,10 @@ Scan options:
   --format <name>        terminal, json, sarif or agent (default: terminal)
   --json                 Shorthand for --format json
   --sarif                Shorthand for --format sarif
+  --terminal             Shorthand for --format terminal
   -o, --output <file>    Write the report to a file, "-" means stdout
   -c, --config <file>    Use an explicit configuration file
-  --fail-on <severity>   info, warning, error, critical, off (default: warning)
+  --fail-on <severity>   info, warning, error, critical, off or none (default: warning)
   --include <glob>       Only scan paths matching this glob, repeatable
   --exclude <glob>       Skip paths matching this glob, repeatable
   --plugin <file>        Load an extra rule module, repeatable
@@ -72,7 +73,8 @@ Scan options:
                          against ref (default HEAD), plus staged and untracked
                          files. Use the = form when a path follows the flag
   --write-baseline <file>
-                         Record the current findings as a baseline and exit 0
+                         Record current findings as a baseline; exits 0 after a complete
+                         scan, otherwise 4 unless --fail-on is off or none
   --fix                  Move untrusted expressions in run: scripts into env:, then
                          report what is left; unclear cases are skipped and listed
   --fix-dry-run          Print the changes --fix would make and write nothing
@@ -94,7 +96,7 @@ General:
 
 Exit codes: 0 clean, 1 findings at or above the threshold, 2 usage, config or baseline error, 3 internal error,
 4 scan incomplete: a file or rule could not be checked, so the result is not a pass.
---fail-on off always exits 0 after a scan.
+--fail-on off or none exits 0 whatever a scan finds or misses; usage and internal errors still fail.
 pin: 0 nothing left to pin, 1 references that are not pinned, 4 some could not be looked up.
 `;
 
@@ -249,9 +251,12 @@ export function parseArgv(argv) {
     let value = inlineValue;
     if (value === null) {
       value = argv[index];
+      if (value === undefined || (value !== '-' && value.startsWith('-'))) {
+        const hint = value === undefined ? '' : `; write --${name}=${value} if that is the value`;
+        throw new UsageError(`option "--${name}" needs a value${hint}`);
+      }
       index += 1;
     }
-    if (value === undefined) throw new UsageError(`option "--${name}" needs a value`);
 
     if (name === 'format') {
       if (!REPORTER_NAMES.includes(value)) {

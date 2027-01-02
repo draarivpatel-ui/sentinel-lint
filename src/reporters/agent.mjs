@@ -11,6 +11,7 @@
 import { withCopies } from '../baseline.mjs';
 import { meetsThreshold, severityRank } from '../rule-api.mjs';
 import { plural, singleLine } from '../text.mjs';
+import { sizeLimitNotice } from './size-limit.mjs';
 import { VERSION } from '../version.mjs';
 
 const MAX_GROUPS = 50;
@@ -184,10 +185,10 @@ export function formatAgent(result, options = {}) {
     out.push(`${omittedCount} ${plural(omittedCount, 'finding')}${scope} ${omittedCount === 1 ? 'is' : 'are'} not shown because --changed is active${omittedCount === 0 ? '' : '; they still exist'}.${wide === 0 ? '' : ` ${wide} of them ${wide === 1 ? 'is' : 'are'} about the whole repository, not about one file.`}`);
   }
 
-  const large = result.stats?.tooLargeSkipped ?? 0;
-  if (large > 0) {
+  const large = sizeLimitNotice(result);
+  if (large !== null) {
     out.push('');
-    out.push(`${large} ${plural(large, 'file')} over the size limit (maxFileSize) not read.`);
+    out.push(large.message);
   }
 
   if (result.summary.suppressed > 0) {

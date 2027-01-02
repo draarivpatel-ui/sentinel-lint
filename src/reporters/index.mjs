@@ -36,9 +36,8 @@ const FORMATTERS = Object.freeze({
  * @returns {string}
  */
 export function formatReport(name, result, options = {}) {
-  const formatter = FORMATTERS[name];
-  if (formatter === undefined) {
+  if (!Object.hasOwn(FORMATTERS, name)) {
     throw new TypeError(`unknown reporter "${name}"; expected one of ${REPORTER_NAMES.join(', ')}`);
   }
-  return formatter(result, options);
+  return FORMATTERS[name](result, options);
 }

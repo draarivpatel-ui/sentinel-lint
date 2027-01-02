@@ -14,6 +14,15 @@
       "type": "object",
       "additionalProperties": { "$ref": "#/definitions/count" }
     },
+    "tooLargeSkipped": {
+      "description": "Files not read because they are over maxFileSize. Present only when the count is not zero.",
+      "$ref": "#/definitions/count"
+    },
+    "sizeLimitMessage": {
+      "description": "Terminal advice for the files counted by tooLargeSkipped. Present only with that count.",
+      "type": "string",
+      "minLength": 1
+    },
     "omittedUnchanged": {
       "description": "Total findings left out by --changed, including repository-wide findings.",
       "type": "integer",
@@ -27,7 +36,9 @@
   },
   "dependencies": {
     "omittedRepository": ["omittedUnchanged"],
-    "omittedUnchanged": ["omittedRepository"]
+    "omittedUnchanged": ["omittedRepository"],
+    "tooLargeSkipped": ["sizeLimitMessage"],
+    "sizeLimitMessage": ["tooLargeSkipped"]
   },
   "definitions": {
     "count": { "type": "integer", "minimum": 0 }

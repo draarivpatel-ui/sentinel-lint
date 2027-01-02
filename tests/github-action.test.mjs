@@ -450,3 +450,33 @@ test('the log says where the findings are when it does not list them', async (t)
   });
   assert.match(many.stdout, /^sentinel-lint: the worst 20 findings are listed in the summary of this workflow run$/m);
 });
+
+
+test('the action wrapper keeps foreign action.yml templates execution-successful', async (t) => {
+  const cases = [
+    ['charts/app/templates/action.yaml', 'name: demo\nbroken: {{ item\n'],
+    ['{{cookiecutter.slug}}/action.yml', 'name: demo\nbroken: {% if\n'],
+    ['template/action.yml', 'name: demo\nbroken: {{ copier\n'],
+    ['tests/fixtures/broken/action.yml', 'name: [broken\n'],
+    ['game/quests/action.yml', 'name: [broken\n'],
+  ];
+  for (const [file, text] of cases) {
+    const result = await runAction(t, (temp) => ({ SENTINEL_INPUT_PATH: path.join(temp, 'project') }), async (temp) => {
+      await writeTree(path.join(temp, 'project'), { 'SECURITY.md': '# Policy\n', [file]: text });
+    });
+    assert.equal(result.code, 0, `${file}: ${result.stderr}\n${result.stdout}`);
+    assert.equal(result.outputs['exit-code'], '0', file);
+    const sarif = JSON.parse(await readFile(result.sarifPath, 'utf8'));
+    assert.equal(sarif.runs[0].invocations[0].executionSuccessful, true, file);
+  }
+});
+
+test('the action wrapper fails closed for invalid YAML in a GitHub action file', async (t) => {
+  const result = await runAction(t, (temp) => ({ SENTINEL_INPUT_PATH: path.join(temp, 'project') }), async (temp) => {
+    await writeTree(path.join(temp, 'project'), { 'SECURITY.md': '# Policy\n', '.github/actions/demo/action.yaml': 'name: [broken\n' });
+  });
+  assert.equal(result.code, 4, `${result.stderr}\n${result.stdout}`);
+  assert.equal(result.outputs['exit-code'], '4');
+  const sarif = JSON.parse(await readFile(result.sarifPath, 'utf8'));
+  assert.equal(sarif.runs[0].invocations[0].executionSuccessful, false);
+});

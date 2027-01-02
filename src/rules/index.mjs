@@ -10,6 +10,7 @@ import { chainRules } from './chains.mjs';
 import { circleciRules } from './circleci.mjs';
 import { containerSecretRules } from './container-secrets.mjs';
 import { containerRules } from './containers.mjs';
+import { dependabotExternalCode } from './dependabot.mjs';
 import { gitlabRules } from './gitlab.mjs';
 import { kubernetesRules } from './kubernetes.mjs';
 import { mcpRules } from './mcp.mjs';
@@ -20,6 +21,7 @@ import { terraformRules } from './terraform.mjs';
 
 export const BUILTIN_RULES = Object.freeze([
   ...actionRules,
+  dependabotExternalCode,
   ...agentRules,
   ...chainRules,
   ...circleciRules,

@@ -326,6 +326,27 @@ test('stays fast: a hostile HTML page grows linearly', async (t) => {
   assert.ok(large < small * 2.25 + 150, `250 KB: ${small.toFixed(0)} ms, 500 KB: ${large.toFixed(0)} ms`);
 });
 
+test('stays fast: MCP command and root names 100,000 characters long', async (t) => {
+  const longName = 'x'.repeat(100_000);
+  const longShare = `\\\\${'s'.repeat(50_000)}\\${'h'.repeat(49_997)}`;
+  const cases = [
+    [longName, 'mcp/shell-command-wrapper', 0],
+    [`C:\\${longName}\\bash.exe`, 'mcp/shell-command-wrapper', 1],
+    [longShare, 'mcp/broad-filesystem-root', 1],
+    [`${longShare}\\project`, 'mcp/broad-filesystem-root', 0],
+  ];
+  const started = process.cpuUsage();
+  for (const [value, ruleId, expected] of cases) {
+    const server = ruleId.endsWith('shell-command-wrapper')
+      ? { command: value, args: ['-c', 'node server.js'] }
+      : { command: 'npx', args: ['-y', 'server-filesystem@1.0.0', value] };
+    const result = await scanTree(t, { 'mcp.json': JSON.stringify({ mcpServers: { server } }) });
+    assert.equal(result.findings.filter((finding) => finding.ruleId === ruleId).length, expected, ruleId);
+  }
+  const used = process.cpuUsage(started);
+  assert.ok((used.user + used.system) / 1000 < LIMIT_MS);
+});
+
 test('stays fast: repeated directory stars in a glob', async (t) => {
   const pattern = `${'**/'.repeat(60)}fixed/xyz`;
   const target = `${'a/'.repeat(30)}xyz`;

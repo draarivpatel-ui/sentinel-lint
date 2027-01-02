@@ -6,7 +6,33 @@ All notable changes to sentinel-lint are documented in this file. The format is 
 
 ### Added
 
-- Added `terraform/dynamodb-deletion-protection-disabled` (CWE-732) to warn when an `aws_dynamodb_table` explicitly disables deletion protection.
+- Added `terraform/s3-public-access-block-incomplete` (CWE-732), which reports an S3 public access block that sets `block_public_policy`, `ignore_public_acls` or `restrict_public_buckets` to false. Contributed by [@Valoux-sec](https://github.com/Valoux-sec) in [#336](https://github.com/draarivpatel-ui/sentinel-lint/pull/336).
+- Added `terraform/dynamodb-deletion-protection-disabled` (CWE-732), which reports an `aws_dynamodb_table` that explicitly turns deletion protection off. Contributed by [@AdityaCodesIt](https://github.com/AdityaCodesIt) in [#339](https://github.com/draarivpatel-ui/sentinel-lint/pull/339).
+
+## [0.23.0] - 2027-01-02
+
+### Added
+
+- Added `actions/dependabot-external-code` (CWE-829), which reports a Dependabot update that lets dependency code run while naming registries the code can reach. The warning is limited to Bundler, Mix and pip, the ecosystems for which GitHub supports the setting. Contributed by [@thecodeworm](https://github.com/thecodeworm) in [#331](https://github.com/draarivpatel-ui/sentinel-lint/pull/331).
+- Added `terraform/guardduty-detector-disabled` (CWE-778), which reports an AWS GuardDuty detector explicitly disabled with `enable = false` or a string Terraform reads as false. Contributed by [@thecodeworm](https://github.com/thecodeworm) in [#332](https://github.com/draarivpatel-ui/sentinel-lint/pull/332).
+
+### Fixed
+
+- On the command line, an option that needs a value no longer reads the next flag as that value. `--output --json` and `--format --json` are usage errors; write a dash-starting value in the equals form, such as `--output=--report.json`. A single `-` still means standard output for `--output`. Contributed by [@thecodeworm](https://github.com/thecodeworm) in [#329](https://github.com/draarivpatel-ui/sentinel-lint/pull/329).
+- Reporter names are looked up only among the registry's own names, so `constructor`, `toString` and `__proto__` are unknown reporters. Contributed by [@thecodeworm](https://github.com/thecodeworm) in [#330](https://github.com/draarivpatel-ui/sentinel-lint/pull/330).
+- Terraform values written as "0", "1", "${false}" or "${true}" are read as the boolean Terraform makes of them, so some switched off settings are found for the first time.
+- An escaped single quote in a double quoted YAML string is read the way the GitHub Actions runner reads it.
+- A YAML syntax error that the reader finds in a file directly in `.github/workflows`, in `.github/dependabot.yml` or `.github/dependabot.yaml`, or in an `action.yml` or `action.yaml` at the root of the scan or below `.github`, now makes the scan incomplete. Such a scan exits 4 unless a finding reaches the threshold or `fail-on` is none. In action files in other folders it stays a diagnostic, also when the action is a real one.
+- Template markup in a security relevant GitHub YAML file no longer hides a YAML syntax error: the unrendered markup and the unreadable file can both be reported.
+- A YAML file that reaches the reader's depth or work limit makes the scan incomplete as a work limit, not as a YAML syntax error.
+- A link to a security relevant file that cannot be followed because of missing rights or another error now makes the scan incomplete. Before, it was called a link to a missing file. Links to missing targets and circular links are still only a diagnostic. A long link target is checked before the link is called missing.
+- Reports say how to exclude files over the size limit or raise `maxFileSize`.
+- `--quiet` no longer adds a line for ordinary files over `maxFileSize`; a security relevant file over the limit still makes the scan incomplete.
+- Natural GitLab CI and Terraform files are read with the other security files before ordinary files, and one over `maxFileSize` makes the scan incomplete instead of being skipped silently. A scan that used to be complete only because such a file was skipped can now exit 4. At `maxFiles` or the text limit these files now take the places of ordinary files (such a scan was and stays incomplete), and unusual bytes in them are handled as for other security files.
+- A Terraform or GitLab CI file that is a link to a file outside the scanned folder now makes the scan incomplete (exit 4), as for other security files. Before, it was left out without a word. Scan the folder that holds both, or exclude the link.
+- `mcp/broad-filesystem-root` reports a whole UNC share in the backslash spelling, including `\\server\share` and `\\?\UNC\server\share`, but not a folder inside the share.
+- `mcp/shell-command-wrapper` covers the documented `.exe` and `.cmd` suffixes for `sh`, `bash`, `zsh`, `cmd`, `powershell` and `pwsh`.
+- The README, command help and documentation now match the implemented cross-file evidence, plugin network boundary, incomplete-scan exit codes, report caps, file lists, SARIF rule list and step summary.
 
 ## [0.22.1] - 2027-01-01
 
@@ -156,7 +182,7 @@ All notable changes to sentinel-lint are documented in this file. The format is 
 
 ### Added
 
-- `sentinel-lint pin` looks up the commit behind the tag of each action that `actions/unpinned-action` reports and shows the change as a diff, as in `uses: owner/repo@<commit> # v4.2.2`. `--write` changes the files, `--branches` pins branches such as `main` too, and `--format json` gives a list for programs. It is the only command that uses the network: it asks `api.github.com`, or the server in `GITHUB_API_URL`, about the owner, repository and ref of each action and sends nothing else from the files. `GITHUB_TOKEN` or `GH_TOKEN` is optional. The built-in rules never use the network.
+- `sentinel-lint pin` looks up the commit behind the tag of each action that `actions/unpinned-action` reports and shows the change as a diff, as in `uses: owner/repo@<commit> # v4.2.2`. `--write` changes the files, `--branches` pins branches such as `main` too, and `--format json` gives a list for programs. It is the only built-in command that uses the network. It asks `api.github.com`, or the server in `GITHUB_API_URL`, about the owner, repository and ref of each action and sends nothing else from the files. `GITHUB_TOKEN` or `GH_TOKEN` is optional. The built-in rules never use the network.
 - `--format agent` names the exact `sentinel-lint pin` and `--fix` commands when they may repair findings in the report.
 
 ### Changed
@@ -564,14 +590,15 @@ A security release. Update if you use sentinel-lint to block pull requests.
 
 ### Upgrade impact
 
-- No runtime dependency was added. Schema validation and fuzz helpers remain development-only dependencies. The scanner remains offline and deterministic.
+- No runtime dependency was added. Schema validation and fuzz helpers remain development-only dependencies. Built-in scanning remains offline and deterministic.
 - Node.js 18.18 or newer is still required.
 - New agent, container, workflow, MCP and correlation rules can produce findings in repositories that were clean under 0.2.0. Use the documented rule configuration only after reviewing the new findings.
 - Repositories with both workflow risk evidence and agent or MCP risk evidence may see new critical correlation findings. Review `chain/ci-to-agent-escalation` first, then disable or tune individual rules only with a documented reason.
 - Repositories using external fetch or browser MCP servers beside privileged filesystem, shell or git servers may see new findings. Prefer read-only or sandboxed server configuration.
 - Safer double-quoted env references remain accepted, but unsafe unquoted, command-position, eval, source and shell `-c` uses can now fail scans at error severity.
 
-[Unreleased]: https://github.com/draarivpatel-ui/sentinel-lint/compare/v0.22.1...HEAD
+[Unreleased]: https://github.com/draarivpatel-ui/sentinel-lint/compare/v0.23.0...HEAD
+[0.23.0]: https://github.com/draarivpatel-ui/sentinel-lint/compare/v0.22.1...v0.23.0
 [0.22.1]: https://github.com/draarivpatel-ui/sentinel-lint/compare/v0.22.0...v0.22.1
 [0.22.0]: https://github.com/draarivpatel-ui/sentinel-lint/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/draarivpatel-ui/sentinel-lint/compare/v0.20.0...v0.21.0

@@ -55,6 +55,7 @@ export const DEFAULT_SKIP_DIRS = Object.freeze([
 ]);
 
 const SKIP_FILES = new Set(['.DS_Store', 'Thumbs.db']);
+const DANGLING_LINK_CODES = new Set(['ENOENT', 'ELOOP', 'ENOTDIR', 'ENAMETOOLONG']);
 
 // Names such as build or dist are ordinary folders below .github/actions.
 // A workflow, or a folder with all of them.
@@ -319,7 +320,7 @@ export async function walkRepository(root, options = {}) {
       if (size > maxFileSize) {
         stats.tooLargeSkipped += 1;
         if (surface !== null) {
-          notRead('security-file-too-large', `${relative} was not read: ${size} bytes is more than maxFileSize (${maxFileSize})`);
+          notRead('security-file-too-large', `${relative} was not read: ${size} bytes is more than maxFileSize (${maxFileSize}); use exclude or raise maxFileSize`);
         }
         return false;
       }
@@ -563,9 +564,25 @@ export async function walkRepository(root, options = {}) {
       let target;
       try {
         target = await fs.realpath(absolute);
-      } catch {
-        // No program can read a dangling link, so nothing is missing.
-        diagnostics.push({ code: 'dangling-link', message: `${relative} is a symbolic link to a missing file` });
+      } catch (error) {
+        // A name that is not valid UTF-8 comes back with U+FFFD and cannot be opened again.
+        let unreadable = relative.includes('\ufffd') || !DANGLING_LINK_CODES.has(error?.code);
+        if (!unreadable && error?.code === 'ENAMETOOLONG') {
+          try {
+            // On some systems realpath has a shorter limit than stat, so the file can still exist.
+            await fs.stat(absolute);
+            unreadable = true;
+          } catch (statError) {
+            unreadable = !DANGLING_LINK_CODES.has(statError?.code);
+          }
+        }
+        if (unreadable) {
+          stats.unreadableSkipped += 1;
+          notRead('unreadable-file', `could not read ${relative}: ${error?.code ?? error?.message ?? 'unknown error'}`);
+          continue;
+        }
+        // No program can read a link whose target is missing or impossible, so nothing is missing.
+        diagnostics.push({ code: 'dangling-link', message: `${relative} is a symbolic link that leads to no file` });
         continue;
       }
       const file = read.get(target);

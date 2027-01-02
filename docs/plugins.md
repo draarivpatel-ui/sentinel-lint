@@ -58,7 +58,7 @@ Run `npm install sentinel-lint` in your project first.
 import { scan, formatSarif } from 'sentinel-lint';
 
 const result = await scan({ root: process.cwd() });
-process.stdout.write(formatSarif(result, { version: '0.22.1' }));
+process.stdout.write(formatSarif(result, { version: '0.23.0' }));
 ```
 
 `scan` never throws for a rule failure. A rule that crashes or returns junk

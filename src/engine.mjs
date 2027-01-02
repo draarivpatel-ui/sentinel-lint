@@ -34,6 +34,7 @@ const INCOMPLETE_CODES = new Set([
   'shell-parser-ambiguous',
   'mcp-server-analysis-error',
   'json-depth-limit',
+  'security-file-unread',
   'yaml-work-limit',
   'call-scan-work-limit',
   'container-secret-work-limit',

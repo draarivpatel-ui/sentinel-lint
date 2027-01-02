@@ -163,6 +163,13 @@ test('the JSON summary schema accepts full scans and paired --changed counts', a
   assert.equal(validate(changed), true, JSON.stringify(validate.errors));
   assert.equal(validate({ ...full, omittedRepository: 1 }), false);
   assert.equal(validate({ ...changed, omittedRepository: -1 }), false);
+  assert.equal(schema.properties.tooLargeSkipped?.$ref, '#/definitions/count');
+  assert.equal(schema.properties.sizeLimitMessage?.type, 'string');
+  const large = toJson(makeResult({ stats: { tooLargeSkipped: 2 } })).summary;
+  assert.equal(validate(large), true, JSON.stringify(validate.errors));
+  const withoutMessage = { ...large };
+  delete withoutMessage.sizeLimitMessage;
+  assert.equal(validate(withoutMessage), false);
 });
 
 test('the terminal reporter shows position, severity, rule and message', () => {
@@ -192,6 +199,12 @@ test('the terminal reporter quiet mode prints only the summary', () => {
   assert.equal(text.includes('repo/dangerous-eval'), false);
   assert.equal(text.includes('sentinel-lint'), false);
   assert.match(text, /3 files scanned, 1 finding \(1 error\)/);
+});
+
+test('the terminal reporter quiet mode hides the size notice', () => {
+  const text = formatTerminal(makeResult({ stats: { tooLargeSkipped: 1 } }), { quiet: true });
+  assert.equal(text.trim().split('\n').length, 1);
+  assert.equal(text.includes('over the size limit'), false);
 });
 
 test('the terminal reporter truncates at maxFindings', () => {
@@ -243,7 +256,12 @@ test('formatReport dispatches by name and rejects unknown names', () => {
   assert.equal(JSON.parse(formatReport('json', makeResult())).reportVersion, JSON_REPORT_VERSION);
   assert.equal(JSON.parse(formatReport('sarif', makeResult())).version, '2.1.0');
   assert.match(formatReport('terminal', makeResult()), /repo\/dangerous-eval/);
-  assert.throws(() => formatReport('xml', makeResult()), TypeError);
+  for (const name of ['xml', 'constructor', 'toString', '__proto__']) {
+    assert.throws(() => formatReport(name, makeResult()), {
+      name: 'TypeError',
+      message: `unknown reporter "${name}"; expected one of ${REPORTER_NAMES.join(', ')}`,
+    });
+  }
 });
 
 test('supportsColor respects the terminal and the environment', () => {
@@ -365,4 +383,17 @@ test('SARIF never has an empty address', async (t) => {
   const [{ results }] = toSarif(result).runs;
   assert.ok(results.length > 0);
   for (const { locations } of results) assert.equal(locations[0].physicalLocation.artifactLocation.uri, '.sentinelrc.json');
+});
+
+
+test('terminal JSON SARIF and agent reports advise about files over the size limit', () => {
+  const result = makeResult({ findings: [], stats: { tooLargeSkipped: 2 } });
+  const expected = /2 files over the size limit \(maxFileSize\) not read\. Use exclude to skip them, or raise maxFileSize\./;
+  assert.match(formatTerminal(result), expected);
+  assert.match(formatReport('agent', result), expected);
+  assert.match(toJson(result).summary.sizeLimitMessage, expected);
+  assert.equal(toJson(result).summary.tooLargeSkipped, 2);
+  const invocation = toSarif(result).runs[0].invocations[0].properties;
+  assert.equal(invocation.tooLargeSkipped, 2);
+  assert.match(invocation.sizeLimitMessage, expected);
 });

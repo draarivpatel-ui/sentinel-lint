@@ -1,7 +1,8 @@
 /** YAML files other than workflows, read once and shared by their rules. */
 
 import { getHeapStatistics } from 'node:v8';
-import { templateMarkupOffset } from '../file-types.mjs';
+import { isGithubYamlPath, templateMarkupOffset } from '../file-types.mjs';
+import { claimYamlDiagnostic } from './yaml-diagnostics.mjs';
 import { positionAt } from './helpers.mjs';
 import { readYaml } from './yaml-reader.mjs';
 
@@ -14,7 +15,6 @@ export const YAML_FALSE_WORDS = new Set(['false', 'no', 'off', 'n']);
 const TREE_HEAP_SHARE = 0.15;
 const NODE_BYTES = 200;
 const scans = new WeakMap();
-const syntaxReported = new WeakSet();
 
 /** The tree that `read` makes of the file of `ctx`, made once for all rules as long as there is room. */
 export function keptTree(ctx, kind, read) {
@@ -52,14 +52,15 @@ export function readYamlFile(ctx) {
   // must not silently hide that the scanner saw source before rendering.
   const mapped = Array.isArray(ctx.file?.mappedFileTypes) && ctx.file.mappedFileTypes.length > 0;
   const templateOffset = mapped ? templateMarkupOffset(ctx.text) : -1;
-  if (templateOffset !== -1 && !syntaxReported.has(ctx.file)) {
-    syntaxReported.add(ctx.file);
+  const githubYaml = isGithubYamlPath(ctx.path);
+  const [error] = yaml.truncated ? [] : yaml.errors;
+  if (error !== undefined && githubYaml && claimYamlDiagnostic(ctx)) {
+    ctx.diagnostic('security-file-unread', `${ctx.path} could not be read in full: not valid YAML at line ${error.line}, column ${error.column}: ${error.message}`);
+  } else if (templateOffset !== -1 && claimYamlDiagnostic(ctx, 'template')) {
     const { line, column } = positionAt(ctx.text, templateOffset);
-    ctx.diagnostic?.('yaml-syntax', `${ctx.path}: unrendered template markup at line ${line}, column ${column}; the text was read as written, not as rendered YAML`);
-  } else if (yaml.errors.length > 0 && !ctx.text.includes('{{') && !syntaxReported.has(ctx.file)) {
-    syntaxReported.add(ctx.file);
-    const [error] = yaml.errors;
-    ctx.diagnostic?.('yaml-syntax', `${ctx.path}: not valid YAML at line ${error.line}, column ${error.column}: ${error.message}; the rest was still read`);
+    ctx.diagnostic('yaml-syntax', `${ctx.path}: unrendered template markup at line ${line}, column ${column}; the text was read as written, not as rendered YAML`);
+  } else if (error !== undefined && !ctx.text.includes('{{') && claimYamlDiagnostic(ctx)) {
+    ctx.diagnostic('yaml-syntax', `${ctx.path}: not valid YAML at line ${error.line}, column ${error.column}: ${error.message}; the rest was still read`);
   }
   return yaml;
 }
