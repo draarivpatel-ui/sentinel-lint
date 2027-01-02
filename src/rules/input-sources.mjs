@@ -51,6 +51,16 @@ const MAX_USES = 1024;
 const plainPath = (file) => file.replace(/[^\w./-]+/g, '_');
 
 /**
+ * Path of the reusable workflow that a local `uses:` names, or null for
+ * anything else. Only `./.github/workflows/FILE` stays in this repository.
+ */
+export function localWorkflowTarget(uses) {
+  if (typeof uses !== 'string' || !uses.startsWith('./')) return null;
+  const plain = path.posix.normalize(uses.slice(2));
+  return WORKFLOW_RE.test(plain) ? plain : null;
+}
+
+/**
  * Scanned files that `uses:` can mean. `./x`, `./checkout/x` and
  * `owner/repo/x@ref` all count, but the last can be a file of another repository.
  * The time to resolve a path grows faster than its length. A value that no real
