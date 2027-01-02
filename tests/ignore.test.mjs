@@ -172,28 +172,24 @@ test('a quote inside a regular expression does not hide a following marker', () 
   assert.equal(map.isSuppressed(1, 'repo/dangerous-eval'), true);
 });
 
-test('apostrophes and measurement quotes in JSX text do not hide real comment markers', () => {
-  const sameLine = [
-    ["return <button onClick={() => eval(html)}>Don't panic</button>; // sentinel-ignore-line repo/dangerous-eval -- it's our own text\n", 'repo/dangerous-eval'],
-    ["return <button onClick={() => eval(html)}>Don't panic</button>; /* sentinel-ignore-line repo/dangerous-eval -- it's our own text */\n", 'repo/dangerous-eval'],
-    ["return <p>Don't secret-token {/* sentinel-ignore-line repo/hardcoded-token */} it's</p>\n", 'repo/hardcoded-token'],
-    ["return <p>Don't {/* sentinel-ignore-line repo/dangerous-eval */} it's</p>\n", 'repo/dangerous-eval'],
-    ['return <p>6" pipe {/* sentinel-ignore-line repo/dangerous-eval */} 8" pipe</p>\n', 'repo/dangerous-eval'],
-    ["<a>x</a> <b>'</b> // sentinel-ignore-line repo/dangerous-eval -- it's text\n", 'repo/dangerous-eval'],
-    ["if (a) /'/.test(s); // sentinel-ignore-line repo/dangerous-eval -- it's text\n", 'repo/dangerous-eval'],
-    ["if (a) {} /'/.test(s); // sentinel-ignore-line repo/dangerous-eval -- it's text\n", 'repo/dangerous-eval'],
-  ];
-  for (const extension of ['jsx', 'tsx']) {
-    for (const [text, ruleId] of sameLine) {
+const jsxTextMarkerCases = [
+  ['button text before a line comment', "return <button onClick={() => eval(html)}>Don't panic</button>; // sentinel-ignore-line repo/dangerous-eval -- it's our own text\n", 1, 'repo/dangerous-eval'],
+  ['button text before a block comment', "return <button onClick={() => eval(html)}>Don't panic</button>; /* sentinel-ignore-line repo/dangerous-eval -- it's our own text */\n", 1, 'repo/dangerous-eval'],
+  ['a token between apostrophes in JSX text', "return <p>Don't secret-token {/* sentinel-ignore-line repo/hardcoded-token */} it's</p>\n", 1, 'repo/hardcoded-token'],
+  ['a marker between apostrophes in JSX text', "return <p>Don't {/* sentinel-ignore-line repo/dangerous-eval */} it's</p>\n", 1, 'repo/dangerous-eval'],
+  ['measurement quotes in JSX text', 'return <p>6" pipe {/* sentinel-ignore-line repo/dangerous-eval */} 8" pipe</p>\n', 1, 'repo/dangerous-eval'],
+  ['a quote in an element before a marker', "<a>x</a> <b>'</b> // sentinel-ignore-line repo/dangerous-eval -- it's text\n", 1, 'repo/dangerous-eval'],
+  ['a quote in a regular expression before a marker', "if (a) /'/.test(s); // sentinel-ignore-line repo/dangerous-eval -- it's text\n", 1, 'repo/dangerous-eval'],
+  ['a regular expression after a block before a marker', "if (a) {} /'/.test(s); // sentinel-ignore-line repo/dangerous-eval -- it's text\n", 1, 'repo/dangerous-eval'],
+  ['a next-line marker between apostrophes in JSX text', "return <p>Don't {/* sentinel-ignore-next-line repo/dangerous-eval */} it's</p>\neval(a);\n", 2, 'repo/dangerous-eval'],
+];
+
+for (const extension of ['jsx', 'tsx']) {
+  for (const [name, text, line, ruleId] of jsxTextMarkerCases) {
+    test(`${extension}: ${name} does not hide a real comment marker`, () => {
       const map = buildIgnoreMap(text, { path: `a.${extension}` });
-      assert.equal(map.isSuppressed(1, ruleId), true, `${extension}: ${text.trim()}`);
-      assert.deepEqual(map.stringLines, [], text.trim());
-    }
-    const nextLine = buildIgnoreMap(
-      "return <p>Don't {/* sentinel-ignore-next-line repo/dangerous-eval */} it's</p>\neval(a);\n",
-      { path: `a.${extension}` },
-    );
-    assert.equal(nextLine.isSuppressed(2, 'repo/dangerous-eval'), true, extension);
-    assert.deepEqual(nextLine.stringLines, [], extension);
+      assert.equal(map.isSuppressed(line, ruleId), true);
+      assert.deepEqual(map.stringLines, []);
+    });
   }
-});
+}
