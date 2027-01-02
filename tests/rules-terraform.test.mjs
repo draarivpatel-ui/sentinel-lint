@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { byRule, cpuNow, scanTree } from './helpers.mjs';
 
 const RULE_ID = 'terraform/public-bucket-acl';
+const S3_PUBLIC_ACCESS_BLOCK_RULE_ID = 'terraform/s3-public-access-block-incomplete';
 
 test('detects all supported public S3 ACL values', async (t) => {
   const values = ['public-read', 'public-read-write'];
@@ -77,6 +78,114 @@ test('detects public ACL blocking disabled with quoted false', async (t) => {
   assert.equal(findings.length, 1);
   assert.equal(findings[0].line, 3);
   assert.equal(findings[0].message, 'S3 public access block disables blocking public ACLs. Set block_public_acls to true.');
+});
+
+test('detects disabled settings in an S3 public access block', async (t) => {
+  const result = await scanTree(t, {
+    'main.tf': `resource "aws_s3_bucket_public_access_block" "example" {
+  bucket                  = "example"
+  block_public_acls       = true
+  block_public_policy     = false
+  ignore_public_acls      = "0"
+  restrict_public_buckets = "false"
+}`,
+  });
+  const findings = byRule(result, S3_PUBLIC_ACCESS_BLOCK_RULE_ID);
+  assert.deepEqual(findings.map((f) => [f.line, f.column]), [[4, 3], [5, 3], [6, 3]]);
+  assert.equal(findings[0].severity, 'warning');
+  assert.equal(findings[0].cwe, 'CWE-732');
+  assert.equal(findings[0].message, 'S3 public access block disables block_public_policy. Set block_public_policy to true.');
+  assert.equal(findings[1].message, 'S3 public access block disables ignore_public_acls. Set ignore_public_acls to true.');
+  assert.equal(findings[2].message, 'S3 public access block disables restrict_public_buckets. Set restrict_public_buckets to true.');
+});
+
+test('reports all four false settings in one block with one rule each', async (t) => {
+  const result = await scanTree(t, {
+    'main.tf': `resource "aws_s3_bucket_public_access_block" "example" {
+  bucket                  = "example"
+  block_public_acls       = false
+  block_public_policy     = false
+  ignore_public_acls      = false
+  restrict_public_buckets = false
+}`,
+  });
+  const acl = byRule(result, RULE_ID);
+  const incomplete = byRule(result, S3_PUBLIC_ACCESS_BLOCK_RULE_ID);
+  assert.deepEqual(acl.map((f) => f.line), [3]);
+  assert.deepEqual(incomplete.map((f) => f.line), [4, 5, 6]);
+  assert.equal(acl.length + incomplete.length, 4);
+});
+
+test('does not report S3 public access block settings that are true, missing or unknown', async (t) => {
+  const result = await scanTree(t, {
+    'main.tf': `resource "aws_s3_bucket_public_access_block" "all_true" {
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+resource "aws_s3_bucket_public_access_block" "acl_only" {
+  block_public_acls = false
+}
+resource "aws_s3_bucket_public_access_block" "missing" {
+  bucket = "example"
+}
+resource "aws_s3_bucket_public_access_block" "unknown" {
+  block_public_policy     = var.block_public_policy
+  ignore_public_acls      = local.ignore
+  restrict_public_buckets = true ? true : false
+}
+`,
+  });
+  assert.deepEqual(byRule(result, S3_PUBLIC_ACCESS_BLOCK_RULE_ID), []);
+});
+
+test('ignores S3 public access block settings outside the resource or in text', async (t) => {
+  const result = await scanTree(t, {
+    'main.tf': `# block_public_policy = false
+/* ignore_public_acls = false */
+locals { note = "restrict_public_buckets = false" }
+resource "aws_s3_bucket_public_access_block" "comments" {
+  bucket = "example" # block_public_policy = false
+  description = "ignore_public_acls = false"
+  policy = <<-EOT
+    restrict_public_buckets = false
+  EOT
+}
+resource "aws_s3_bucket" "other" {
+  block_public_policy = false
+}
+module "bucket" {
+  block_public_policy = false
+}
+data "aws_s3_bucket_public_access_block" "read" {
+  restrict_public_buckets = false
+}
+`,
+    'example.txt': 'resource "aws_s3_bucket_public_access_block" "ignored" { block_public_policy = false }',
+  });
+  assert.deepEqual(byRule(result, S3_PUBLIC_ACCESS_BLOCK_RULE_ID), []);
+});
+
+test('reads an S3 public access block setting in brackets and behind a comment', async (t) => {
+  const result = await scanTree(t, {
+    'main.tf': `resource "aws_s3_bucket_public_access_block" "example" {
+  block_public_policy /* a */ = /* b */ (false)
+  block_public_policy = "false"
+}
+`,
+  });
+  assert.deepEqual(byRule(result, S3_PUBLIC_ACCESS_BLOCK_RULE_ID).map((f) => [f.line, f.column]), [[2, 3], [3, 3]]);
+});
+
+test('caps S3 public access block findings at 100 per file', async (t) => {
+  const result = await scanTree(t, {
+    'main.tf': Array.from({ length: 105 }, (_, i) =>
+      `resource "aws_s3_bucket_public_access_block" "b_${i}" { block_public_policy = false }`).join('\n'),
+  });
+  const findings = byRule(result, S3_PUBLIC_ACCESS_BLOCK_RULE_ID);
+  assert.equal(findings.length, 100);
+  assert.ok(result.diagnostics.some((d) => d.code === 'finding-limit'));
 });
 
 test('reads only the boolean spellings Terraform accepts', async (t) => {
@@ -492,6 +601,69 @@ test('caps S3 bucket versioning findings at 100 per file', async (t) => {
   });
   const findings = byRule(result, S3_VERSIONING_RULE_ID);
   assert.equal(findings.length, 100);
+  assert.ok(result.diagnostics.some((d) => d.code === 'finding-limit'));
+});
+
+const DYNAMODB_DELETION_RULE_ID = 'terraform/dynamodb-deletion-protection-disabled';
+
+test('flags boolean and quoted false at the DynamoDB deletion protection assignment', async (t) => {
+  const result = await scanTree(t, {
+    'main.tf': `resource "aws_dynamodb_table" "data" {
+  name = "app-data"
+  deletion_protection_enabled = false
+}
+resource "aws_dynamodb_table" "quoted" {
+  deletion_protection_enabled = "false"
+}
+resource "aws_dynamodb_table" "zero" {
+  deletion_protection_enabled = "0"
+}
+`,
+  });
+  const findings = byRule(result, DYNAMODB_DELETION_RULE_ID);
+  assert.deepEqual(findings.map((f) => [f.line, f.column]), [[3, 3], [6, 3], [9, 3]]);
+  assert.equal(findings[0].severity, 'warning');
+  assert.equal(findings[0].cwe, 'CWE-732');
+  assert.match(findings[0].message, /deletion_protection_enabled = false/);
+});
+
+test('ignores enabled, missing and variable deletion protection and separate recovery settings', async (t) => {
+  const result = await scanTree(t, {
+    'main.tf': `resource "aws_dynamodb_table" "safe" { deletion_protection_enabled = true }
+resource "aws_dynamodb_table" "defaulted" { name = "defaulted" }
+resource "aws_dynamodb_table" "variable" { deletion_protection_enabled = var.deletion_protection }
+resource "aws_dynamodb_table" "recovery" { point_in_time_recovery { enabled = false } }
+`,
+  });
+  assert.deepEqual(byRule(result, DYNAMODB_DELETION_RULE_ID), []);
+});
+
+test('only checks deletion protection directly on DynamoDB table resources in Terraform files', async (t) => {
+  const result = await scanTree(t, {
+    'main.tf': `resource "aws_dynamodb_table" "data" {
+  # deletion_protection_enabled = false
+  /* deletion_protection_enabled = false */
+  description = "deletion_protection_enabled = false"
+  note = <<-EOT
+    deletion_protection_enabled = false
+  EOT
+  replica { deletion_protection_enabled = false }
+}
+data "aws_dynamodb_table" "read" { deletion_protection_enabled = false }
+module "table" { deletion_protection_enabled = false }
+resource "aws_db_instance" "other" { deletion_protection_enabled = false }
+`,
+    'example.txt': 'resource "aws_dynamodb_table" "ignored" { deletion_protection_enabled = false }',
+  });
+  assert.deepEqual(byRule(result, DYNAMODB_DELETION_RULE_ID), []);
+});
+
+test('caps DynamoDB deletion protection findings at 100 per file', async (t) => {
+  const result = await scanTree(t, {
+    'main.tf': Array.from({ length: 105 }, (_, i) =>
+      `resource "aws_dynamodb_table" "table_${i}" { deletion_protection_enabled = false }`).join('\n'),
+  });
+  assert.equal(byRule(result, DYNAMODB_DELETION_RULE_ID).length, 100);
   assert.ok(result.diagnostics.some((d) => d.code === 'finding-limit'));
 });
 

@@ -7,9 +7,15 @@ const MAX_FINDINGS_PER_FILE = 100;
 const ACCESS_BLOCK = 'aws_s3_bucket_public_access_block';
 
 const PUBLIC_ACL_NAMES = new Set(['acl', 'block_public_acls']);
+const S3_PUBLIC_ACCESS_BLOCK_NAMES = new Set([
+  'block_public_policy',
+  'ignore_public_acls',
+  'restrict_public_buckets',
+]);
 const EBS_NAMES = new Set(['encrypted']);
 const S3_VERSIONING_NAMES = new Set(['enabled', 'status']);
 const DYNAMODB_PITR_NAMES = new Set(['enabled']);
+const DYNAMODB_DELETION_PROTECTION_NAMES = new Set(['deletion_protection_enabled']);
 const GUARDDUTY_ENABLE_NAMES = new Set(['enable']);
 const CLOUDTRAIL_VALIDATION_NAMES = new Set(['enable_log_file_validation']);
 const RDS_ENCRYPTION_NAMES = new Set(['storage_encrypted']);
@@ -39,9 +45,11 @@ const IMDS_RESOURCES = new Set([
 // The names of the rules that need no lists. A new rule of that kind adds its names.
 const SETTING_NAMES = new Set([
   ...PUBLIC_ACL_NAMES,
+  ...S3_PUBLIC_ACCESS_BLOCK_NAMES,
   ...EBS_NAMES,
   ...S3_VERSIONING_NAMES,
   ...DYNAMODB_PITR_NAMES,
+  ...DYNAMODB_DELETION_PROTECTION_NAMES,
   ...CLOUDTRAIL_VALIDATION_NAMES,
   ...GUARDDUTY_ENABLE_NAMES,
   ...RDS_ENCRYPTION_NAMES,
@@ -533,6 +541,35 @@ const publicBucketAcl = defineRule({
         break;
       }
       findings.push({ ...positionAt(ctx.text, offset), message });
+    }
+    return findings;
+  },
+});
+
+const s3PublicAccessBlockIncomplete = defineRule({
+  id: 'terraform/s3-public-access-block-incomplete',
+  title: 'S3 public access block leaves a public access protection disabled',
+  category: 'terraform',
+  severity: 'warning',
+  cwe: 'CWE-732',
+  docsUrl: DOCS + 'terraforms3-public-access-block-incomplete',
+  rationale:
+    'With block_public_policy off, S3 accepts a new public bucket policy. With ignore_public_acls off, public ACLs take effect. With restrict_public_buckets off, a public bucket policy grants access to everyone it names. Another setting or an account level block can still cover the gap.',
+  fix: 'Set block_public_policy, ignore_public_acls and restrict_public_buckets to true on the aws_s3_bucket_public_access_block resource.',
+  appliesTo: ['**/*.tf'],
+  check(ctx) {
+    const findings = [];
+    for (const { name, text, word, block, offset } of settingsOf(ctx, S3_PUBLIC_ACCESS_BLOCK_NAMES)) {
+      // Terraform reads the string "false" as the value false.
+      if (terraformBoolean(word, text) !== false || block?.type !== 'resource' || block.labels[0] !== ACCESS_BLOCK) continue;
+      if (findings.length === MAX_FINDINGS_PER_FILE) {
+        reportFindingLimit(ctx, MAX_FINDINGS_PER_FILE);
+        break;
+      }
+      findings.push({
+        ...positionAt(ctx.text, offset),
+        message: `S3 public access block disables ${name}. Set ${name} to true.`,
+      });
     }
     return findings;
   },
@@ -1118,6 +1155,36 @@ const s3BucketVersioningDisabled = defineRule({
   },
 });
 
+const dynamodbDeletionProtectionDisabled = defineRule({
+  id: 'terraform/dynamodb-deletion-protection-disabled',
+  title: 'DynamoDB table has deletion protection disabled',
+  category: 'terraform',
+  severity: 'warning',
+  cwe: 'CWE-732',
+  docsUrl: DOCS + 'terraformdynamodb-deletion-protection-disabled',
+  rationale:
+    'Without deletion protection, an accidental terraform destroy or console action can delete the table and its data.',
+  fix: 'Set deletion_protection_enabled = true on the aws_dynamodb_table resource.',
+  appliesTo: ['**/*.tf'],
+  check(ctx) {
+    const findings = [];
+    for (const { text, word, block, offset } of settingsOf(ctx, DYNAMODB_DELETION_PROTECTION_NAMES)) {
+      if (terraformBoolean(word, text) !== false || block?.type !== 'resource' || block.labels[0] !== 'aws_dynamodb_table') {
+        continue;
+      }
+      if (findings.length === MAX_FINDINGS_PER_FILE) {
+        reportFindingLimit(ctx, MAX_FINDINGS_PER_FILE);
+        break;
+      }
+      findings.push({
+        ...positionAt(ctx.text, offset),
+        message: 'DynamoDB table sets deletion_protection_enabled = false. Set it to true to prevent accidental deletion.',
+      });
+    }
+    return findings;
+  },
+});
+
 const dynamodbPitrDisabled = defineRule({
   id: 'terraform/dynamodb-pitr-disabled',
   title: 'DynamoDB point-in-time recovery is explicitly disabled',
@@ -1376,6 +1443,7 @@ const lbListenerHttp = defineRule({
 
 export const terraformRules = Object.freeze([
   publicBucketAcl,
+  s3PublicAccessBlockIncomplete,
   unencryptedEbsVolume,
   unencryptedRdsInstance,
   rdsPubliclyAccessible,
@@ -1390,6 +1458,7 @@ export const terraformRules = Object.freeze([
   unencryptedRdsGlobalCluster,
   dmsPubliclyAccessible,
   s3BucketVersioningDisabled,
+  dynamodbDeletionProtectionDisabled,
   dynamodbPitrDisabled,
   imdsV1Allowed,
   elasticacheAtRestEncryptionDisabled,
